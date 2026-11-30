@@ -295,11 +295,155 @@ async function syncGlintsApplications() {
 const JOBSTREET_APPLIED_JOBS = "https://id.jobstreet.com/id/my-activity/applied-jobs";
 const JOBSTREET_APPLIED_URL = /^https:\/\/id\.jobstreet\.com\/(?:id\/)?my-activity\/applied-jobs\/?(?:[?#]|$)/;
 const JOBSTREET_SYNC_TIMEOUT_MS = 25_000;
+const LINKEDIN_TRACKER = "https://www.linkedin.com/jobs-tracker/";
+
+function linkedInTrackerStage(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    const stage = url.searchParams.get("stage");
+    if (syncPlatformForUrl(rawUrl) === "LinkedIn" && /^\/jobs-tracker\/?$/.test(url.pathname) &&
+      (stage === "applied" || stage === "clicked_apply")) return stage;
+  } catch {
+    // The tab does not have a usable tracker URL.
+  }
+}
 
 function syncPlatformForUrl(url) {
   if (/^https:\/\/(?:[^./]+\.)*glints\.com(?:[/?#]|$)/i.test(url ?? "")) return "Glints";
   if (/^https:\/\/id\.jobstreet\.com(?:[/?#]|$)/i.test(url ?? "")) return "JobStreet";
+  if (/^https:\/\/(?:[^./]+\.)*linkedin\.com(?:[/?#]|$)/i.test(url ?? "")) return "LinkedIn";
   return null;
+}
+
+// Injected into the tracker tab. Only read rendered job rows and their labels.
+function readLinkedInTrackerJobs(stage) {
+  if (!/^\/jobs-tracker\/?$/.test(location.pathname) ||
+    new URLSearchParams(location.search).get("stage") !== stage) return null;
+
+  const root = document.querySelector("main, [role='main']") ?? document.body;
+  const jobLinkSelector = "a[href*='/jobs/view/']";
+  const jobs = new Map();
+  const linesOf = (element) => (element.innerText ?? "").split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " ")).filter(Boolean);
+  function postingId(href) {
+    if (typeof href !== "string") return;
+    try {
+      const url = new URL(href, location.origin);
+      if (/(^|\.)linkedin\.com$/i.test(url.hostname)) {
+        return url.pathname.match(/^\/jobs\/view\/(?:[^/]+-)?(\d{1,24})\/?$/i)?.[1];
+      }
+    } catch {
+      // Ignore malformed links.
+    }
+  }
+  function addJob(element, id, title) {
+    const jobTitle = title ?? linesOf(element)[0];
+    if (!id || !jobTitle || jobs.has(id)) return;
+
+    const cell = element.closest("td, [role='cell'], [role='gridcell']");
+    let companyLine;
+    const titleLine = linesOf(element)[0];
+    for (let node = element, depth = 0; node && node !== root && depth < 6; node = node.parentElement, depth++) {
+      if (node.querySelectorAll(jobLinkSelector).length > 1) break;
+      const lines = linesOf(node);
+      const titleIndex = lines.indexOf(titleLine);
+      const next = titleIndex < 0 ? "" : lines[titleIndex + 1];
+      if (next && !/^(?:posted|diposting|dibagikan|applied|dilamar|add (?:a )?note|tambahkan catatan)\b/i.test(next)) {
+        companyLine = next;
+        break;
+      }
+      if (node === cell) break;
+    }
+    if (!companyLine) return;
+    const [companyName, ...place] = companyLine.split(/\s*[·•]\s*/);
+    if (!companyName) return;
+    jobs.set(id, {
+      id,
+      jobTitle: jobTitle.slice(0, 200),
+      companyName: companyName.slice(0, 200),
+      location: place.join(" · ").slice(0, 200),
+    });
+  }
+  const jobLinks = [...root.querySelectorAll(jobLinkSelector)].filter((link) => link.getClientRects().length);
+  for (const link of jobLinks) addJob(link, postingId(link.href));
+
+  // The tracker can render job details with a navigation action instead of an
+  // href. Read the destination already bound to the rendered title.
+  for (const paragraph of root.querySelectorAll("p")) {
+    const fiberKey = Object.keys(paragraph).find((key) => key.startsWith("__reactFiber$"));
+    if (!fiberKey || !paragraph.getClientRects().length) continue;
+    for (let fiber = paragraph[fiberKey], depth = 0; fiber && depth < 20; fiber = fiber.return, depth++) {
+      const props = fiber.memoizedProps;
+      if (props?.viewTrackingSpecs?.viewName !== "opportunity-tracker-job-details" ||
+        !Array.isArray(props.triggers)) continue;
+      for (const trigger of props.triggers) {
+        for (const action of trigger.action?.actions ?? []) {
+          const id = postingId(action.value?.content?.url?.urlValue?.url);
+          if (id) {
+            const visibleText = paragraph.querySelector(":scope > [aria-hidden='true']")?.innerText?.trim();
+            addJob(paragraph, id, visibleText || undefined);
+          }
+        }
+      }
+      break;
+    }
+  }
+  if (jobs.size) return [...jobs.values()];
+  if (jobLinks.length) return null;
+  const emptyPattern = stage === "clicked_apply"
+    ? /^(?:clicked apply|diklik lamar)\s*[·•]\s*0$/i
+    : /^(?:applied|dilamar)\s*[·•]\s*0$|^(?:no (?:applied jobs|applications) yet|you haven.t applied to any jobs yet|belum ada (?:pekerjaan yang dilamar|lamaran)|anda belum melamar pekerjaan apa pun)[.!]?$/i;
+  const empty = linesOf(root).some((line) => emptyPattern.test(line));
+  return empty ? [] : null;
+}
+
+async function syncLinkedInApplications(tab, stage = linkedInTrackerStage(tab.url) ?? "applied") {
+  const { apiUrl, apiKey } = await getSettings();
+  const session = await requireSession(apiUrl);
+  const existingTab = linkedInTrackerStage(tab.url) === stage;
+  const tracker = existingTab ? tab : await chrome.tabs.create({
+    windowId: tab.windowId, active: false, url: LINKEDIN_TRACKER + "?stage=" + stage,
+  });
+  try {
+    let jobs = null;
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      const current = await chrome.tabs.get(tracker.id);
+      if (current.status === "complete" && linkedInTrackerStage(current.url) === stage) {
+        const [snapshot] = await chrome.scripting.executeScript({
+          target: { tabId: tracker.id },
+          func: readLinkedInTrackerJobs,
+          args: [stage],
+          world: "MAIN",
+        });
+        jobs = snapshot?.result ?? null;
+        if (jobs) break;
+      } else if (current.status === "complete" &&
+        /linkedin\.com\/(?:login|checkpoint|authwall|uas\/login)(?:[/?#]|$)/i.test(current.url ?? "")) {
+        throw new Error("Sign in to LinkedIn, then press Sync again.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    if (!jobs) {
+      throw new Error("Could not read LinkedIn Job Tracker. Open the Applied or Clicked Apply list and try again.");
+    }
+    const current = await requireSession(apiUrl);
+    if (current.token !== session.token) throw new Error("Your ApplyTrack account changed. Press Sync again.");
+    const summary = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
+    for (let offset = 0; offset < jobs.length; offset += 100) {
+      const result = await postPlatformSync({
+        apiUrl, apiKey, token: session.token, path: "/api/sync/linkedin",
+        body: { stage, jobs: jobs.slice(offset, offset + 100) },
+      });
+      summary.created += result.summary.created;
+      summary.updated += result.summary.updated;
+      summary.unchanged += result.summary.unchanged;
+      summary.conflicts.push(...result.summary.conflicts);
+    }
+    return { summary };
+  } finally {
+    if (!existingTab) await chrome.tabs.remove(tracker.id).catch(() => {});
+  }
 }
 
 function jobStreetSyncKey(tabId) {
@@ -395,8 +539,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message?.type;
+  if (type === "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL") {
+    if (sender.frameId !== 0 || !sender.tab?.id ||
+      linkedInTrackerStage(sender.url) !== "clicked_apply") return;
+    (async () => {
+      try {
+        if (!(await getSettings()).autoCapture) {
+          sendResponse({ skipped: true });
+          return;
+        }
+        // Let LinkedIn finish the user's update before reading Applied.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const result = await syncLinkedInApplications(sender.tab, "applied");
+        await reportSyncResult("LinkedIn", result.summary);
+        sendResponse({ ok: true, result });
+      } catch (err) {
+        const error = String(err.message || err);
+        sendResponse({ ok: false, error });
+        await reportSyncError("LinkedIn", error).catch(() => {});
+      }
+    })();
+    return true;
+  }
   if (type !== "APPLYTRACK_GET_SYNC_TARGET" && type !== "APPLYTRACK_SYNC_PLATFORM") return;
 
   (async () => {
@@ -408,14 +574,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ platform });
         return;
       }
-      if (!platform) throw new Error("Open a Glints or JobStreet tab to sync.");
+      if (!platform) throw new Error("Open a Glints, JobStreet, or LinkedIn tab to sync.");
       if (platform === "JobStreet") {
         await startJobStreetSync(tab);
         sendResponse({ ok: true, pending: true, platform });
         return;
       }
 
-      const result = await syncGlintsApplications();
+      const result = platform === "LinkedIn"
+        ? await syncLinkedInApplications(tab)
+        : await syncGlintsApplications();
       await reportSyncResult(platform, result.summary);
       sendResponse({ ok: true, result, platform });
     } catch (err) {
@@ -469,9 +637,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const result = await postCapture(message.payload);
       const app = result.application;
       const label = `${app.jobTitle} @ ${app.companyName}`;
+      const clickedApply = app.status === "CLICKED_APPLY";
 
       await logActivity({
-        status: result.duplicate ? "duplicate" : "captured",
+        status: result.duplicate ? "duplicate" : clickedApply ? "clicked_apply" : "captured",
         label,
         platform: app.platform,
         id: app.id,
@@ -479,12 +648,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       if (result.duplicate) {
         notify("Already tracked", `${label} is already in ApplyTrack.`);
+      } else if (clickedApply) {
+        notify("Apply click tracked", `${label}. Update it to Applied after submitting the application.`);
       } else {
         notify("Application captured ✓", `${label} (${app.platform})`);
       }
       sendResponse({ ok: true, result });
     } catch (err) {
       const error = String(err.message || err);
+      if (message.reason === "linkedin-clicked-apply" &&
+        syncPlatformForUrl(_sender.url) === "LinkedIn" && _sender.tab &&
+        /could not extract required fields/i.test(error)) {
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const result = await syncLinkedInApplications(_sender.tab, "clicked_apply");
+          await reportSyncResult("LinkedIn", result.summary);
+          sendResponse({ ok: true, result });
+          return;
+        } catch {
+          // Report the original capture failure below.
+        }
+      }
       await logActivity({
         status: "error",
         label: message.payload?.jobTitle || "Unknown job",

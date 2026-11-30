@@ -50,6 +50,7 @@ export const captureSchema = z.object({
   jobUrl: z.string().trim().max(2000).optional(),
   pageText: z.string().max(8000).optional(),
   appliedAt: z.coerce.date().optional(),
+  clickedApply: z.boolean().optional(),
 });
 
 export type CreateApplicationInput = z.infer<typeof createApplicationSchema>;

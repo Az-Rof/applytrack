@@ -58,7 +58,7 @@ async function renderAuth() {
   const platform = target?.platform;
   syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
   syncBtn.disabled = !platform || jobStreetSyncPending;
-  if (!platform) setStatus("Open a Glints or JobStreet tab to sync.");
+  if (!platform) setStatus("Open a Glints, JobStreet, or LinkedIn tab to sync.");
 }
 
 authLoginBtn.addEventListener("click", async () => {

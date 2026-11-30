@@ -9,6 +9,7 @@ import {
   type PlatformStatusEvent,
 } from "@/lib/import/platform";
 import { AUTO_REJECT_NOTE_PREFIX } from "@/lib/services/auto-reject";
+import { linkedInJobId } from "@/lib/import/linkedin";
 
 export type SyncConflict = {
   externalId: string;
@@ -123,6 +124,18 @@ async function findExisting(
     if (byUrlFragment) return byUrlFragment;
   }
 
+  if (candidate.platform === "LinkedIn") {
+    const matches = await prisma.application.findMany({
+      where: { userId, platform: "LinkedIn", jobUrl: { contains: candidate.jobExternalId } },
+      include: {
+        statusHistory: { orderBy: { changedAt: "desc" }, take: 1, select: { note: true, changedAt: true } },
+      },
+    });
+    const match = matches.find((app) => app.jobUrl === candidate.jobUrl) ??
+      matches.find((app) => linkedInJobId(app.jobUrl) === candidate.jobExternalId);
+    if (match) return match;
+  }
+
   // Same canonical URL already imported.
   return prisma.application
     .findFirst({
@@ -220,9 +233,10 @@ async function updateExistingApplication(
   const jobClosedAt = candidate.jobClosedAt ?? null;
   const jobFlag = candidate.jobFlag ?? null;
   if (
-    existing.jobClosed !== jobClosed ||
-    existing.jobClosedAt?.getTime() !== jobClosedAt?.getTime() ||
-    existing.jobFlag !== jobFlag
+    candidate.platform !== "LinkedIn" &&
+    (existing.jobClosed !== jobClosed ||
+      existing.jobClosedAt?.getTime() !== jobClosedAt?.getTime() ||
+      existing.jobFlag !== jobFlag)
   ) {
     data.jobClosed = jobClosed;
     data.jobClosedAt = jobClosedAt;
@@ -236,6 +250,40 @@ async function updateExistingApplication(
       await prisma.application.update({ where: { id: existing.id }, data });
     }
     return { changed };
+  }
+
+  // LinkedIn's Applied tab confirms submission only. It cannot tell us
+  // whether the application has since progressed in ApplyTrack.
+  if (candidate.platform === "LinkedIn") {
+    if (targetStatus !== "APPLIED" || existing.status !== "CLICKED_APPLY") {
+      if (changed) await prisma.application.update({ where: { id: existing.id }, data });
+      return { changed };
+    }
+    const updatedAt = new Date(Math.max(last.at.getTime(), existing.lastStatusChangeAt.getTime()));
+    try {
+      await prisma.application.update({
+        where: { id: existing.id, status: "CLICKED_APPLY" },
+        data: {
+          ...data,
+          status: "APPLIED",
+          lastStatusChangeAt: updatedAt,
+          statusHistory: {
+            create: {
+              oldStatus: "CLICKED_APPLY",
+              newStatus: "APPLIED",
+              note: last.note,
+              changedAt: updatedAt,
+            },
+          },
+        },
+      });
+      return { changed: true };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        return { changed: false };
+      }
+      throw error;
+    }
   }
 
   // User-created rows keep their own story: fill the gaps, but report the

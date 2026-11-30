@@ -2,10 +2,13 @@ import "server-only";
 import { Prisma, type ApplicationStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { CreateApplicationInput } from "@/lib/validation";
+import { linkedInJobId, linkedInJobUrl } from "@/lib/import/linkedin";
 
 /** Normalize a URL for duplicate detection (drop tracking params & hash). */
 function normalizeUrl(raw?: string | null): string | null {
   if (!raw) return null;
+  const linkedInId = linkedInJobId(raw);
+  if (linkedInId) return linkedInJobUrl(linkedInId);
   try {
     const url = new URL(raw.trim());
     const keep = new Set([

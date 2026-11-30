@@ -64,6 +64,13 @@ export async function POST(request: Request) {
 
     const payload = captureSchema.parse(await request.json());
 
+    if (payload.clickedApply && payload.platform !== "LinkedIn") {
+      return NextResponse.json(
+        { error: "Clicked Apply tracking is currently supported for LinkedIn only." },
+        { status: 400, headers: CORS_HEADERS },
+      );
+    }
+
     // Agent step 1: extract / enrich job data
     const { result, usedLLM } = await extractJobWithAgent(payload);
 
@@ -82,13 +89,13 @@ export async function POST(request: Request) {
     const { application, duplicate } = await createApplication(user.id, {
       jobTitle: result.jobTitle.slice(0, 200),
       companyName: result.companyName.slice(0, 200),
-      platform: result.platform || "Others",
+      platform: payload.platform === "LinkedIn" ? "LinkedIn" : result.platform || "Others",
       location: result.location,
       employmentType: normalizeEmploymentType(result.employmentType) as CreateApplicationInput["employmentType"],
       salary: result.salary,
       jobUrl: payload.jobUrl,
       appliedAt: payload.appliedAt,
-      status: "APPLIED",
+      status: payload.clickedApply ? "CLICKED_APPLY" : "APPLIED",
       source: "EXTENSION",
     });
 

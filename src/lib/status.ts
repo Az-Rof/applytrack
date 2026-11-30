@@ -4,6 +4,7 @@
  */
 
 export type ApplicationStatus =
+  | "CLICKED_APPLY"
   | "APPLIED"
   | "HR_SCREENING"
   | "INTERVIEW"
@@ -32,6 +33,7 @@ const TERMINAL_STATUSES: ApplicationStatus[] = [
 ];
 
 export const STATUS_LABEL: Record<ApplicationStatus, string> = {
+  CLICKED_APPLY: "Clicked Apply",
   APPLIED: "Applied",
   HR_SCREENING: "HR Screening",
   INTERVIEW: "Interview",
@@ -45,6 +47,7 @@ export const STATUS_LABEL: Record<ApplicationStatus, string> = {
 
 /** Tailwind classes for status badges. */
 export const STATUS_STYLE: Record<ApplicationStatus, string> = {
+  CLICKED_APPLY: "bg-amber-100 text-amber-800 ring-amber-200",
   APPLIED: "bg-slate-100 text-slate-700 ring-slate-200",
   HR_SCREENING: "bg-sky-100 text-sky-700 ring-sky-200",
   INTERVIEW: "bg-indigo-100 text-indigo-700 ring-indigo-200",
@@ -58,6 +61,7 @@ export const STATUS_STYLE: Record<ApplicationStatus, string> = {
 
 /** Chart hex colors mirroring STATUS_STYLE — stable per status, position-independent. */
 const STATUS_CHART_COLORS: Record<ApplicationStatus, string> = {
+  CLICKED_APPLY: "#f59e0b",
   APPLIED: "#94a3b8", // slate
   HR_SCREENING: "#38bdf8", // sky
   INTERVIEW: "#6366f1", // indigo

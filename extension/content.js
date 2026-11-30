@@ -146,6 +146,8 @@ function scrapePage() {
     companyName ||= firstText([
       ".job-details-jobs-unified-top-card__company-name",
       ".jobs-unified-top-card__company-name",
+      ".jobs-details__main-content a[href*='/company/']",
+      ".jobs-search__job-details--container a[href*='/company/']",
     ]);
   } else if (platform === "Glints") {
     jobTitle ||= firstText(["h1"]);
@@ -165,7 +167,12 @@ function scrapePage() {
   }
 
   jobTitle ||= document.title.split(/[|\-–]/)[0].trim();
-  const canonical = document.querySelector('link[rel="canonical"]')?.href ?? location.href;
+  const selectedLinkedInJob = platform === "LinkedIn" && /^\/jobs\//i.test(location.pathname)
+    ? new URLSearchParams(location.search).get("currentJobId")
+    : null;
+  const canonical = /^\d{1,24}$/.test(selectedLinkedInJob ?? "")
+    ? `https://www.linkedin.com/jobs/view/${selectedLinkedInJob}`
+    : document.querySelector('link[rel="canonical"]')?.href ?? location.href;
 
   return {
     jobTitle,
@@ -199,6 +206,15 @@ const SUCCESS_TEXT_RE =
   /(lamaran(?!.{0,10}akan).{0,30}(terkirim|dikirim|diterima)|berhasil melamar|application.{0,30}(submitted|sent|received)|successfully (applied|submitted)|thanks for applying)/i;
 const SUCCESS_URL_RE = /applied|application[-_]?(sent|submitted|success)|successfully|success|thanks/i;
 const APPLIED_LIST_RE = /my-activity|applied-jobs/i;
+const LINKEDIN_EASY_APPLY_RE =
+  /\b(?:(?:easy|quick)[\s_-]*apply|(?:lamar|melamar|lamaran)\s+(?:mudah|cepat))\b/i;
+const LINKEDIN_EXTERNAL_APPLY_RE =
+  /^(?:apply(?: now| for this job)?|lamar(?: sekarang| pekerjaan ini)?|melamar|ajukan lamaran)$|^(?:apply (?:to|for|on|at)|lamar (?:untuk|ke|di|posisi))\s/i;
+const LINKEDIN_EXTERNAL_HINT_RE = /\b(?:company (?:site|website)|external (?:site|website)|apply off[ -]?site|situs (?:web )?(?:perusahaan|eksternal)|situs pihak ketiga)\b/i;
+const LINKEDIN_TRACKER_QUESTION_RE = /anda sudah selesai melamar|(?:did you|have you) (?:finish(?:ed)? applying|apply|applied)|did you complete your application/i;
+const LINKEDIN_SUBMIT_RE = /\b(?:submit\s+application|kirim\s+lamaran)\b/i;
+const LINKEDIN_SUCCESS_RE =
+  /^(?:lamaran (?:anda |kamu )?(?:(?:telah|sudah|berhasil) )?dikirim|(?:your )?application (?:(?:has been|was) )?(?:successfully )?(?:sent|submitted))[.!]?$/i;
 
 const FLOW_TIMEOUT_MS = 10 * 60 * 1000; // user has 10 minutes to finish
 
@@ -207,6 +223,8 @@ let flowActive = false;
 let captured = false;
 let flowDeadline = 0;
 let pendingPayload = null;
+let linkedinSubmitPending = false;
+let linkedinSuccessWasVisible = false;
 
 function labelOf(el) {
   if (!el) return "";
@@ -222,27 +240,69 @@ function labelOf(el) {
 
 /** Phase 1: an Apply-like interaction opens the flow — snapshot, don't send. */
 function startFlow() {
-  if (captured && Date.now() - lastCapture < 30_000) return;
+  if (capturePlatform !== "LinkedIn" && captured && Date.now() - lastCapture < 30_000) return;
   flowActive = true;
   captured = false;
   flowDeadline = Date.now() + FLOW_TIMEOUT_MS;
   // The job details are on screen right now — success screens replace them.
   pendingPayload = scrapePage();
+  linkedinSubmitPending = false;
+}
+
+async function sendCaptureMessage(message) {
+  try {
+    // A tab opened before an extension reload can still run this script.
+    if (!chrome.runtime?.id) return;
+    await chrome.runtime.sendMessage(message);
+  } catch (error) {
+    // Reloading between the check and the send can also invalidate the context.
+    if (!/extension context invalidated/i.test(error?.message ?? "")) {
+      console.warn("ApplyTrack could not send the capture.", error);
+    }
+  }
+}
+
+function sendCapture(payload, reason) {
+  return sendCaptureMessage({ type: "APPLYTRACK_CAPTURE", payload, reason });
+}
+
+function confirmLinkedInExternalApplication(button) {
+  const label = button.innerText?.trim() || button.getAttribute("aria-label")?.trim();
+  if (!/^(?:yes|ya|sudah)$/i.test(label ?? "")) return;
+  for (let node = button.parentElement, depth = 0; node && node !== document.body && depth < 4; node = node.parentElement, depth++) {
+    const text = (node.innerText ?? "").replace(/\s+/g, " ");
+    if (!LINKEDIN_TRACKER_QUESTION_RE.test(text)) continue;
+    void sendCaptureMessage({ type: "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL" });
+    return;
+  }
 }
 
 /** Phase 2: completion detected — send the (snapshotted) application. */
-function capture(reason) {
+function capture(reason, delay = 2500) {
   const now = Date.now();
-  if (now - lastCapture < 30_000) return;
+  if (capturePlatform !== "LinkedIn" && now - lastCapture < 30_000) return;
   lastCapture = now;
   captured = true;
   flowActive = false;
   const payload = pendingPayload;
   pendingPayload = null;
-  setTimeout(() => {
+  const send = () => {
     const data = payload ?? scrapePage();
-    chrome.runtime.sendMessage({ type: "APPLYTRACK_CAPTURE", payload: data, reason });
-  }, 2500);
+    void sendCapture(data, reason);
+  };
+  if (delay) setTimeout(send, delay);
+  else send();
+}
+
+/** LinkedIn's regular Apply button often leaves LinkedIn for an employer site.
+ * Record that event as a click; it does not prove the application was sent.
+ */
+function captureClickedApply() {
+  flowActive = false;
+  pendingPayload = null;
+  const payload = scrapePage();
+  payload.clickedApply = true;
+  void sendCapture(payload, "linkedin-clicked-apply");
 }
 
 function isCompletionSignal(label) {
@@ -258,7 +318,61 @@ function isCompletionSignal(label) {
   return false;
 }
 
-if (platformForHost() !== "JobStreet") {
+function linkedinSuccessVisible() {
+  const text = document.body?.innerText ?? "";
+  return text.split(/\r?\n/).some((line) =>
+    LINKEDIN_SUCCESS_RE.test(line.trim().replace(/\s+/g, " ")),
+  );
+}
+
+const capturePlatform = platformForHost();
+
+if (capturePlatform === "LinkedIn") {
+  document.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const button = target?.closest("button, a, [role='button'], input[type='submit']");
+    if (!button) return;
+    if (/^\/jobs-tracker\/?$/i.test(location.pathname) &&
+      new URLSearchParams(location.search).get("stage") === "clicked_apply") {
+      confirmLinkedInExternalApplication(button);
+      return;
+    }
+    if (!/^\/jobs\/view\/(?:[^/]+-)?\d+\/?$/i.test(location.pathname) &&
+      !(/^\/jobs\//i.test(location.pathname) &&
+        /^\d{1,24}$/.test(new URLSearchParams(location.search).get("currentJobId") ?? ""))) return;
+    const label = labelOf(button);
+    if (!label || label.length >= 200) return;
+    const externalApply = [button.innerText, button.getAttribute("aria-label"), button.getAttribute("title")]
+      .some((value) => LINKEDIN_EXTERNAL_APPLY_RE.test(value?.trim().replace(/\s+/g, " ") ?? "")) ||
+      LINKEDIN_EXTERNAL_HINT_RE.test(label);
+
+    if (flowActive && LINKEDIN_SUBMIT_RE.test(label)) {
+      linkedinSuccessWasVisible = linkedinSuccessVisible();
+      linkedinSubmitPending = true;
+    } else if (LINKEDIN_EASY_APPLY_RE.test(label)) {
+      startFlow();
+    } else if (externalApply && !button.closest("[role='dialog'], dialog")) {
+      captureClickedApply();
+    }
+  }, true);
+
+  setInterval(() => {
+    if (!flowActive) return;
+    if (Date.now() > flowDeadline) {
+      flowActive = false;
+      pendingPayload = null;
+      linkedinSubmitPending = false;
+      return;
+    }
+    if (!linkedinSubmitPending) return;
+    const visible = linkedinSuccessVisible();
+    if (visible && !linkedinSuccessWasVisible) {
+      pendingPayload.appliedAt = new Date().toISOString();
+      capture("linkedin-application-confirmed", 0);
+    }
+    linkedinSuccessWasVisible = visible;
+  }, 500);
+} else if (capturePlatform !== "JobStreet") {
   document.addEventListener(
     "click",
     (event) => {

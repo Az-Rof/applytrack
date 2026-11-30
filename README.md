@@ -99,6 +99,13 @@ node extension/generate-icons.mjs   # optional — icons are already included
 
 The content script detects apply clicks/form submits, waits for the SPA to settle, scrapes JSON-LD + platform selectors, and posts to `/api/capture`. The server verifies the API key, optionally enriches the data with an LLM, then saves it with duplicate detection (normalized URL).
 
+On LinkedIn, **Easy Apply** is captured when LinkedIn displays the submission
+confirmation after the user clicks **Submit application**. LinkedIn's
+regular **Apply** button is recorded as **Clicked Apply**, because it may only
+open an employer or ATS page. After submitting the application there, change
+the status to **Applied** in ApplyTrack. Clicked Apply records are excluded
+from submitted-application analytics until their status is updated.
+
 ### Auth: email + password (user id)
 
 Every account is a user identified by its `id`. **Register** on `/login`
@@ -279,7 +286,18 @@ raw payloads captured by the extension inside the user's browser go in,
 `{ candidates, counts }` come out. It makes no request
 of its own — in particular no server→glints.com request and no cookie is
 ever involved on the server side. `/api/sync/glints` calls it. The popup's
-single Sync button dispatches to Glints or JobStreet based on the active tab.
+single Sync button dispatches to Glints, JobStreet, or LinkedIn based on the active tab.
+
+### LinkedIn sync
+
+With a signed-in LinkedIn tab active, press **Sync LinkedIn** in the extension.
+On **Job Tracker → Clicked Apply**, it imports the displayed rows as **Clicked
+Apply**. On **Applied**, or from another LinkedIn page, it imports the displayed
+Applied rows and promotes matching **Clicked Apply** records. With automatic
+capture enabled, pressing **Yes** on LinkedIn's external application question
+also triggers a read of the first **Applied** page. Open additional tracker
+pages and press **Sync LinkedIn** again to import their rows. Records with a
+later status keep it. New imports use the sync date if no submission date is available.
 
 ## Data model
 

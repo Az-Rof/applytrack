@@ -67,6 +67,7 @@ model Session {
 
 /// Application status lifecycle (PRD §6 Feature 3)
 enum ApplicationStatus {
+  CLICKED_APPLY
   APPLIED
   HR_SCREENING
   INTERVIEW

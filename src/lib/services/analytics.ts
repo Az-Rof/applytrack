@@ -32,14 +32,16 @@ export async function getMetrics(userId: string): Promise<DashboardMetrics> {
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
-  const total = apps.length;
+  // A LinkedIn external-apply click is not proof that an application was sent.
+  const submittedApps = apps.filter((a) => a.status !== "CLICKED_APPLY");
+  const total = submittedApps.length;
   const interviews = apps.filter((a) =>
     INTERVIEW_STAGE_STATUSES.includes(a.status),
   ).length;
   const tests = apps.filter((a) => a.status === "TECHNICAL_TEST").length;
   const offers = apps.filter((a) => OFFER_STAGE_STATUSES.includes(a.status)).length;
   const rejections = apps.filter((a) => a.status === "REJECTED").length;
-  const responded = apps.filter((a) => a.status !== "APPLIED").length;
+  const responded = submittedApps.filter((a) => a.status !== "APPLIED").length;
 
   return {
     totalApplications: total,
@@ -50,11 +52,11 @@ export async function getMetrics(userId: string): Promise<DashboardMetrics> {
     interviewRate: total ? interviews / total : 0,
     offerRate: total ? offers / total : 0,
     responseRate: total ? responded / total : 0,
-    activeApplications: apps.filter(
+    activeApplications: submittedApps.filter(
       (a) => !["ACCEPTED", "REJECTED", "WITHDRAWN"].includes(a.status),
     ).length,
-    thisMonthApplications: apps.filter((a) => a.appliedAt >= monthStart).length,
-    lastMonthApplications: apps.filter(
+    thisMonthApplications: submittedApps.filter((a) => a.appliedAt >= monthStart).length,
+    lastMonthApplications: submittedApps.filter(
       (a) => a.appliedAt >= lastMonthStart && a.appliedAt < monthStart,
     ).length,
   };
@@ -81,6 +83,7 @@ export async function getPlatformPerformance(
 
   const map = new Map<string, PlatformPerformance>();
   for (const row of grouped) {
+    if (row.status === "CLICKED_APPLY") continue;
     const entry =
       map.get(row.platform) ??
       ({
@@ -123,7 +126,12 @@ export async function getApplicationsPerMonth(
   start.setHours(0, 0, 0, 0);
 
   const apps = await prisma.application.findMany({
-    where: { userId, archived: false, appliedAt: { gte: start } },
+    where: {
+      userId,
+      archived: false,
+      status: { not: "CLICKED_APPLY" },
+      appliedAt: { gte: start },
+    },
     select: { appliedAt: true, status: true },
   });
 
@@ -164,7 +172,7 @@ export type FunnelStage = {
  */
 export async function getConversionFunnel(userId: string): Promise<FunnelStage[]> {
   const apps = await prisma.application.findMany({
-    where: { userId, archived: false },
+    where: { userId, archived: false, status: { not: "CLICKED_APPLY" } },
     include: { statusHistory: { select: { newStatus: true } } },
   });
 
