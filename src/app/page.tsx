@@ -8,6 +8,7 @@ import {
   Trophy,
 } from "lucide-react";
 import { requireUser } from "@/lib/auth";
+import { EmailVerificationNotice } from "@/components/auth/account-email-forms";
 import {
   getApplicationsPerMonth,
   getMetrics,
@@ -39,6 +40,7 @@ export default async function DashboardPage() {
 
   return (
     <div>
+      {!user.emailVerifiedAt && user.passwordHash && <EmailVerificationNotice email={user.email} />}
       {/* Hero band — replaces the plain page header. */}
       <section className="mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-ink-900 via-brand-800 to-violet-700 p-6 text-white shadow-lg sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

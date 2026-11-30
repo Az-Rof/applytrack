@@ -15,8 +15,8 @@
  *     (`{ list, details, companies }`).
  *  3. Yang dilakukan file ini: menormalisasi payload mentah itu menjadi
  *     kandidat lamaran lewat SATU fungsi, `aggregateGlintsPayloads` —
- *     dipakai `/api/sync/glints` (extension) dan `/api/sync/har` (file
- *     HAR) — tanpa satu pun request dari server ke glints.com.
+ *     dipakai `/api/sync/glints` (extension), tanpa request dari server
+ *     ke glints.com.
  */
 
 import { createGlintsAggregator } from "@/lib/import/glints";

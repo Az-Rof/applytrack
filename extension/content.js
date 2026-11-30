@@ -9,6 +9,7 @@
 
 const PLATFORM_RULES = {
   "glints.com": { name: "Glints" },
+  "id.jobstreet.com": { name: "JobStreet" },
   "linkedin.com": { name: "LinkedIn" },
   "kalibrr.com": { name: "Kalibrr" },
   "indeed.com": { name: "Indeed" },
@@ -17,7 +18,7 @@ const PLATFORM_RULES = {
 function platformForHost() {
   const host = location.hostname.replace(/^www\./, "");
   for (const key of Object.keys(PLATFORM_RULES)) {
-    if (host.endsWith(key)) return PLATFORM_RULES[key].name;
+    if (host === key || host.endsWith(`.${key}`)) return PLATFORM_RULES[key].name;
   }
   return "Others";
 }
@@ -149,6 +150,9 @@ function scrapePage() {
   } else if (platform === "Glints") {
     jobTitle ||= firstText(["h1"]);
     companyName ||= firstText(["a[href*='/companies/']", "[data-testid='company-name']"]);
+  } else if (platform === "JobStreet") {
+    jobTitle ||= firstText(["[data-automation='job-detail-title']", "main h1"]);
+    companyName ||= firstText(["[data-automation='advertiser-name']", "[data-automation='job-detail-company']"]);
   } else if (platform === "Kalibrr") {
     jobTitle ||= firstText(["h1"]);
     companyName ||= firstText(["a[href*='/c/']", ".company-name"]);
@@ -173,7 +177,7 @@ function scrapePage() {
     jobUrl: canonical,
     pageText: (
       jsonLd.description ||
-      document.body.innerText ||
+      (platform !== "JobStreet" ? document.body?.innerText : "") ||
       ""
     ).slice(0, 8000),
     appliedAt: new Date().toISOString(),
@@ -254,61 +258,64 @@ function isCompletionSignal(label) {
   return false;
 }
 
-document.addEventListener(
-  "click",
-  (event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const el = target?.closest("button, a, [role='button'], input[type='submit']");
-    if (!el) return;
-    const label = labelOf(el);
-    if (flowActive && !captured && isCompletionSignal(label)) {
-      capture("flow-complete");
-    } else if (APPLY_FLOW_RE.test(label) && label.length < 120) {
-      startFlow();
-    }
-  },
-  true,
-);
+if (platformForHost() !== "JobStreet") {
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const el = target?.closest("button, a, [role='button'], input[type='submit']");
+      if (!el) return;
+      const label = labelOf(el);
+      if (flowActive && !captured && isCompletionSignal(label)) {
+        capture("flow-complete");
+      } else if (APPLY_FLOW_RE.test(label) && label.length < 120) {
+        startFlow();
+      }
+    },
+    true,
+  );
 
-document.addEventListener(
-  "submit",
-  (event) => {
-    const form = event.target;
-    if (!(form instanceof HTMLFormElement)) return;
-    const label = labelOf(event.submitter ?? null);
-    if (flowActive && !captured && isCompletionSignal(label)) capture("form-submit");
-  },
-  true,
-);
+  document.addEventListener(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      const label = labelOf(event.submitter ?? null);
+      if (flowActive && !captured && isCompletionSignal(label)) capture("form-submit");
+    },
+    true,
+  );
 
-// Direct hit on an apply page (external ATS redirect, bookmark): watch for
-// completion without an initial "Apply" click.
-if (/\/apply(\/|$)/i.test(location.pathname)) startFlow();
+  // Direct hit on an apply page (external ATS redirect, bookmark): watch for
+  // completion without an initial "Apply" click.
+  if (/\/apply(\/|$)/i.test(location.pathname)) startFlow();
 
-// Success page loaded directly (e.g. redirect after an external ATS form).
-if (
-  SUCCESS_URL_RE.test(location.pathname) &&
-  !APPLIED_LIST_RE.test(location.pathname) &&
-  !/\/apply/i.test(location.pathname)
-) {
-  capture("success-page");
-}
-
-// Poll for success messages (SPAs often swap content without URL changes).
-setInterval(() => {
-  if (!flowActive || captured) return;
-  if (Date.now() > flowDeadline) {
-    flowActive = false;
-    pendingPayload = null;
-    return;
+  // Success page loaded directly (e.g. redirect after an external ATS form).
+  if (
+    SUCCESS_URL_RE.test(location.pathname) &&
+    !APPLIED_LIST_RE.test(location.pathname) &&
+    !/\/apply/i.test(location.pathname)
+  ) {
+    capture("success-page");
   }
-  if (isCompletionSignal(null)) capture("success-detected");
-}, 2000);
+
+  // Poll for success messages (SPAs often swap content without URL changes).
+  setInterval(() => {
+    if (!flowActive || captured) return;
+    if (Date.now() > flowDeadline) {
+      flowActive = false;
+      pendingPayload = null;
+      return;
+    }
+    if (isCompletionSignal(null)) capture("success-detected");
+  }, 2000);
+}
 
 // Manual capture from the popup
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "APPLYTRACK_SCRAPE") {
-    sendResponse({ payload: scrapePage() });
+    const payload = platformForHost() === "JobStreet" ? jobStreetSnapshot() : scrapePage();
+    sendResponse({ payload });
     return true;
   }
 });

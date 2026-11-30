@@ -9,7 +9,7 @@
  *   everything — no per-application detail requests are needed (unlike Glints).
  *
  * Pure functions only — no network, no database, so this can be unit tested
- * standalone. The live-pull client reuses `absorbAppliedJobsResponse`.
+ * standalone.
  */
 
 import {
@@ -91,12 +91,12 @@ export function normalizeAppliedJobNode(
   node: RawAppliedJobNode,
 ): PlatformApplicationCandidate | undefined {
   const jobId = typeof node.job?.id === "string" && node.job.id.trim() ? node.job.id.trim() : null;
-  if (!jobId) return undefined;
+  if (!jobId || !/^\d+$/.test(jobId)) return undefined;
 
-  const events: PlatformStatusEvent[] = (node.events ?? [])
+  const events: PlatformStatusEvent[] = (Array.isArray(node.events) ? node.events : [])
     .map((e) => {
       const at = parseSeekDateTime(e?.timestamp);
-      return e?.status && at
+      return typeof e?.status === "string" && e.status && at
         ? ({ status: e.status, at } satisfies PlatformStatusEvent)
         : null;
     })
@@ -119,15 +119,19 @@ export function normalizeAppliedJobNode(
     appliedAt,
     // Last timeline event = where the application is now (e.g. NotSuitable).
     platformStatus: events.length ? events[events.length - 1].status : "Applied",
-    jobTitle: (node.job?.title ?? "").trim() || `JobStreet job ${jobId}`,
-    companyName: node.job?.advertiser?.name?.trim() || "Unknown Company",
-    location: node.job?.location?.label?.trim() || undefined,
+    jobTitle: cleanText(node.job?.title) || `JobStreet job ${jobId}`,
+    companyName: cleanText(node.job?.advertiser?.name) || "Unknown Company",
+    location: cleanText(node.job?.location?.label),
     // SEEK hands a pre-formatted label, e.g. "Rp 5.500.000 – Rp 7.000.000 per month".
-    salary: node.job?.salary?.label?.trim() || undefined,
+    salary: cleanText(node.job?.salary?.label),
     jobUrl: jobStreetJobUrl(jobId),
     timeline: events.length ? events : undefined,
     // JobStreet exposes no posting-closed/moderation signals in this query.
   };
+}
+
+function cleanText(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
 /**
@@ -191,10 +195,10 @@ export function extractJobStreetCandidates(har: unknown): {
   const byId = new Map<string, PlatformApplicationCandidate>();
 
   for (const entry of entries) {
-    const url = entry.request.url;
-    if (!url.includes("/graphql")) continue;
-    const requestBody = entry.request.postData?.text ?? "";
-    if (!requestBody.includes("GetAppliedJobs")) continue;
+    const request = entry?.request;
+    if (!request || !/^https:\/\/id\.jobstreet\.com\/graphql(?:\?|$)/i.test(request.url)) continue;
+    if (entry.response?.status !== 200) continue;
+    if (!/"operationName"\s*:\s*"GetAppliedJobs"/.test(request.postData?.text ?? "")) continue;
     const json = decodeEntry(entry);
     if (!json) continue;
     absorbAppliedJobsResponse(json, byId);

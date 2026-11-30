@@ -37,7 +37,7 @@ Implements the full PRD (V1 + V2 + V3).
 | V2 | Chrome extension (auto-capture apply events) | `extension/` |
 | V2 | Auto fill database via `/api/capture` | `src/app/api/capture/route.ts` |
 | V2+ | Sync submitted applications from Glints — one click, no file needed | `/sync`, `src/lib/import/*`, `src/app/api/sync/glints/route.ts`, `extension/` |
-| V2+ | Offline fallback: import from a Glints HAR capture | `/sync`, `src/app/api/sync/har/route.ts` |
+| V2+ | Automatically capture JobStreet Indonesia applications and sync them from the popup | `/sync`, `extension/`, `src/app/api/sync/jobstreet/route.ts` |
 | V3 | Extraction + weekly/on-demand report | `src/lib/agent/*`, `/insights` |
 
 ## Quick start
@@ -108,6 +108,20 @@ crypto — no extra dependency). Login creates a row in the `Session` table
 and sets an httpOnly cookie (`applytrack_session`, 30 days); only the
 session token's SHA-256 hash is stored, so a database leak does not expose
 live sessions. Log out deletes the session row server-side.
+
+**Email verification and recovery:** New accounts must verify their email before
+logging in on the dashboard or extension. Open the verification link within 24
+hours and enter the account password. Existing accounts keep access and can
+request verification from the dashboard. No deadline is applied to those
+accounts during this rollout. The login page and extension link to **Forgot
+password?** and **Resend verification email**. Reset links expire after 30 minutes.
+Completing a password reset revokes all dashboard and extension sessions for
+that account.
+
+Apply the database schema with `npm run db:push`. For mail delivery, set
+`APP_URL` to the browser-facing origin, and configure `SMTP_HOST`, `SMTP_PORT`,
+`SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in `.env` or your hosting settings.
+Use a sender address authorized by your SMTP provider. [SMTP configuration](https://nodemailer.com/smtp)
 
 **Extension:** log in once in the popup (or Settings) with the same email +
 password. The login returns a session token, stored in
@@ -182,12 +196,12 @@ status timeline up to date. **No `.har` file is required.**
 > worker, made with the user's own session, pass the firewall.
 
 1. **One click via the extension (the only way):** open the ApplyTrack popup
-   while logged in to glints.com and press **Sync Glints applications**. The
+   while a signed-in glints.com tab is active and press **Sync Glints**. The
    background worker pages through `/api/me/applications`, fetches every
    application's status timeline and the `/api/companies` payloads **inside
    your browser** (`credentials: include`), and POSTs the raw API payloads to
-   `POST /api/sync/glints`, which normalizes and upserts them exactly like the
-   HAR importer. The session cookie itself is **never sent to ApplyTrack** —
+   `POST /api/sync/glints`, which normalizes and upserts them.
+   The session cookie itself is **never sent to ApplyTrack** —
    only the application payloads.
 2. **No server-side pull anymore:** since 12 Nov 2026 the server never pulls
    from glints.com and never stores a Glints cookie — there is no connection
@@ -196,12 +210,6 @@ status timeline up to date. **No `.har` file is required.**
    `/api/sync/glints/connection`) was deleted together with the model. If the
    extension says your Glints session expired, just log in to glints.com
    and press Sync again.
-3. **Offline fallback:** *Import from a .har capture* in the collapsible
-   block on `/sync` still works without any live session — the parser reads
-   the `getApplications` GraphQL / `/api/me/applications` responses plus
-   per-application `applicationStatusTracking` timelines and `/api/companies`.
-   Only the response bodies are read; the HAR's cookies are never used.
-
    | Glints | ApplyTrack |
    | --- | --- |
    | NEW → Applied, IN_REVIEW → HR Screening, ASSESSMENT → Technical test, INTERVIEWING → Interview, OFFERED → Offer, HIRED → Accepted, REJECTED → Rejected |
@@ -242,24 +250,21 @@ npx tsx scripts/verify-glints-import.ts                  # dump imported rows
 npx tsx scripts/seed-demo-duplicate.ts                   # dedupe test fixture
 ```
 
-## Sync from JobStreet — REMOVED (12 Nov 2026)
+## JobStreet Indonesia
 
-JobStreet sync was removed for now: its sync kept failing and, in the
-first redesign, unifying the extension sync listeners accidentally deleted
-the JobStreet browser-pull implementation while leaving a reference to it
-in `PLATFORM_SYNC_RUNNERS` — that `ReferenceError` killed the whole
-extension service worker at load, so *every* sync (Glints included)
-failed. The fix: JobStreet is out of the product surface for now —
-`/api/sync/jobstreet` + `/connection`, `src/lib/import/jobstreet*.ts`,
-the JobStreet panel/button in `/sync` and the extension, and the
-JobStreet entries in the extension manifest are all gone. The unified
-Glints fetch (`aggregateGlintsPayloads` in `src/lib/import/glints-client.ts`,
-extension payloads in, candidates out) is the only fetch left. Historical JobStreet rows already in the database
-and the `JobStreet` platform value in the status map / manual-add form are
-kept so old data still displays. Restoring JobStreet later means
-re-implementing the pull (the previous server pull used the `GetAppliedJobs`
-GraphQL query on `https://id.jobstreet.com/graphql`) and adding it back
-through the same single fetch function.
+1. Reload the extension, then log in to ApplyTrack in its popup. Keep
+   **Automatically capture job applications** enabled in Settings.
+2. Start an application on a JobStreet job detail page. Once the page displays
+   a supported submission confirmation, ApplyTrack records the application.
+3. With a JobStreet tab active, press **Sync JobStreet** in the ApplyTrack
+   popup. The extension opens or refreshes **My Activity → Applied Jobs**,
+   reads the applications JobStreet loads, and shows the result in **Recent activity**.
+4. For a company-site application, return to the JobStreet listing after
+   submitting it, click **Capture this job**, then **Mark as applied**.
+
+The sync matches by JobStreet application ID or job URL, so syncing the list
+after capture updates the same row. JobStreet can list external applications
+before they are submitted, so those are excluded from automatic sync.
 
 ## Reports & extraction
 
@@ -270,37 +275,34 @@ through the same single fetch function.
 
 All Glints fetching goes through a single function,
 `aggregateGlintsPayloads(payloads)` in `src/lib/import/glints-client.ts`:
-raw payloads in (captured by the extension inside the user's browser, or
-read out of a HAR file), `{ candidates, counts }` out. It makes no request
+raw payloads captured by the extension inside the user's browser go in,
+`{ candidates, counts }` come out. It makes no request
 of its own — in particular no server→glints.com request and no cookie is
-ever involved on the server side. `/api/sync/glints` and `/api/sync/har`
-both call it, so neither duplicates pull/normalize logic. The extension
-mirrors this: one `syncPlatform(platform)` in `extension/background.js`
-(one message type, `APPLYTRACK_SYNC_PLATFORM`) and one
-`syncPlatform(platform, button)` in `extension/popup.js`, driving the
-single **Sync Glints applications** button. (The function used to be a
-two-mode `fetchGlintsApplications` with a server pull; the server-pull
-branch was removed on 12 Nov 2026 — see above.)
+ever involved on the server side. `/api/sync/glints` calls it. The popup's
+single Sync button dispatches to Glints or JobStreet based on the active tab.
 
 ## Data model
 
 - `User` → `Application` (unique per `userId + jobUrl`, re-identified by `externalId` for platform syncs)
 - `StatusHistory` (audit trail), `Reminder`, `Report`
 - `Session` (login sessions: token hash + expiry; the browser gets an httpOnly cookie, the extension sends the token as `X-ApplyTrack-Session`)
+- `AuthEmailToken` (one active verification or password-reset token per account and purpose, stored as a hash with an expiry)
 
 ## API
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| POST | `/api/auth/register` | Register `{ email, password, name? }` → `{ user }` + session cookie |
+| POST | `/api/auth/register` | Register `{ email, password, name? }` and queue verification |
 | POST | `/api/auth/login` | Login `{ email, password }` → `{ user, token }` + session cookie (CORS `*`, used by the extension) |
+| POST | `/api/auth/email/request` | Request a verification or reset email with `{ email, mode }` where `mode` is `verify` or `reset` |
+| POST | `/api/auth/email/complete` | Verify an email or reset a password with `{ mode, token, password }` |
 | DELETE | `/api/auth/logout` | Delete the session (cookie or `X-ApplyTrack-Session` header) + clear cookie |
 | GET | `/api/auth/me` | The currently logged-in user, or 401 |
 | GET/POST | `/api/applications` | List (filters: `platform`, `status`, `company`, `q`, `from`, `to`) / create |
 | GET/PATCH/DELETE | `/api/applications/[id]` | Detail / update (status change logged) / delete |
 | POST | `/api/capture` | Extension capture (Bearer `EXTENSION_API_KEY` + `X-ApplyTrack-Session`) |
 | POST | `/api/sync/glints` | Sync from extension payloads pulled in-browser (`{ payloads }`) — no cookies, no server-side pull |
-| POST | `/api/sync/har` | Offline fallback: import/sync Glints applications from a `.har` upload (multipart) |
+| POST | `/api/sync/jobstreet` | Sync verified JobStreet applications observed by the extension (`{ jobs }`) |
 | GET/POST | `/api/reminders` | List (+scan) / `scan` or `resolve` |
 | GET/POST | `/api/agent/report` | Latest report / generate new |
 | POST | `/api/cron/reminders` | Generate reminders for all users (Bearer `CRON_SECRET`) |

@@ -1,6 +1,6 @@
 /**
  * Platform-agnostic candidate model shared by every import/sync source
- * (Glints HAR + live pull, JobStreet HAR + live pull).
+ * (Glints and JobStreet extension sync, plus local diagnostics).
  *
  * A "candidate" is one submitted application as the *platform* sees it —
  * raw statuses are kept verbatim (e.g. Glints `IN_REVIEW`, JobStreet

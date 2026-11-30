@@ -22,12 +22,32 @@ model User {
   /// cannot log in until a password is set (register a new account).
   passwordHash String?
   name         String?
+  emailVerifiedAt DateTime?
+  /// Existing accounts retain access. Registration opts new accounts in.
+  emailVerificationRequired Boolean @default(false)
   /// Auto-reject rule: in-progress applications with no status change for
   /// more than this many days are automatically marked REJECTED (null = off).
   autoRejectDays Int?
   createdAt    DateTime      @default(now())
   applications Application[]
   sessions     Session[]
+  emailTokens   AuthEmailToken[]
+}
+
+enum AuthEmailPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+model AuthEmailToken {
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   AuthEmailPurpose
+  tokenHash String           @unique
+  issuedAt  DateTime
+  expiresAt DateTime
+
+  @@id([userId, purpose])
 }
 
 /// Server-side login session. The browser cookie (and the extension) holds

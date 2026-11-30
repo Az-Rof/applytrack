@@ -1,6 +1,6 @@
 const statusEl = document.getElementById("status");
 const captureBtn = document.getElementById("capture");
-const syncBtn = document.getElementById("syncGlints");
+const syncBtn = document.getElementById("sync");
 const openBtn = document.getElementById("open");
 const optionsBtn = document.getElementById("options");
 const activityEl = document.getElementById("activity");
@@ -12,6 +12,7 @@ const authPasswordInput = document.getElementById("authPassword");
 const authLoginBtn = document.getElementById("authLogin");
 const authLogoutBtn = document.getElementById("authLogout");
 const authEmailText = document.getElementById("authEmailText");
+let jobStreetSyncPending = false;
 
 function setStatus(message, kind = "") {
   statusEl.textContent = message;
@@ -42,9 +43,22 @@ async function renderAuth() {
   authLoggedOut.hidden = loggedIn;
   authLoggedIn.hidden = !loggedIn;
   if (loggedIn) authEmailText.textContent = session.email ?? "Logged in";
-  syncBtn.disabled = !loggedIn;
   captureBtn.disabled = !loggedIn;
-  if (!loggedIn) setStatus("Log in above to sync and capture.");
+  syncBtn.disabled = true;
+  if (!loggedIn) {
+    syncBtn.textContent = "Sync applications";
+    setStatus("Log in above to sync and capture.");
+    return;
+  }
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const target = tab?.id && await chrome.runtime.sendMessage({
+    type: "APPLYTRACK_GET_SYNC_TARGET", tabId: tab.id,
+  }).catch(() => null);
+  const platform = target?.platform;
+  syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
+  syncBtn.disabled = !platform || jobStreetSyncPending;
+  if (!platform) setStatus("Open a Glints or JobStreet tab to sync.");
 }
 
 authLoginBtn.addEventListener("click", async () => {
@@ -102,6 +116,14 @@ authLogoutBtn.addEventListener("click", async () => {
   await renderAuth();
 });
 
+for (const button of document.querySelectorAll("[data-email-mode]")) {
+  button.addEventListener("click", async () => {
+    const url = new URL("/login", await getApiUrl());
+    url.searchParams.set("mode", button.dataset.emailMode);
+    await chrome.tabs.create({ url: url.href });
+  });
+}
+
 async function renderActivity() {
   const { activity = [] } = await chrome.storage.local.get({ activity: [] });
   activityEl.innerHTML = "";
@@ -136,6 +158,15 @@ function formatSummary(summary = {}) {
   return parts.join(" · ");
 }
 
+function confirmJobStreetCapture() {
+  const dialog = document.getElementById("confirmJobStreet");
+  dialog.returnValue = "cancel";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "applied"), { once: true });
+    dialog.showModal();
+  });
+}
+
 captureBtn.addEventListener("click", async () => {
   captureBtn.disabled = true;
   setStatus("Capturing…");
@@ -145,6 +176,13 @@ captureBtn.addEventListener("click", async () => {
 
     const response = await chrome.tabs.sendMessage(tab.id, { type: "APPLYTRACK_SCRAPE" });
     if (!response?.payload) throw new Error("Could not read this page");
+    if (response.payload.platform === "JobStreet") {
+      if (!(await confirmJobStreetCapture())) {
+        setStatus("");
+        return;
+      }
+      response.payload.appliedAt = new Date().toISOString();
+    }
 
     const result = await chrome.runtime.sendMessage({
       type: "APPLYTRACK_CAPTURE",
@@ -174,44 +212,40 @@ captureBtn.addEventListener("click", async () => {
   }
 });
 
-/**
- * Satu fungsi sync di popup — Glints only. JobStreet dihapus 12 Nov 2026,
- * jadi yang tersisa satu tombol ini. Background worker-nya satu:
- * `APPLYTRACK_SYNC_PLATFORM` + platform.
- */
-async function syncPlatform(platform, button) {
-  const origin = "glints.com";
-  button.disabled = true;
-  setStatus(
-    `Syncing from ${origin}…${platform === "Glints" ? " (can take ~30s)" : ""}`,
-  );
+syncBtn.addEventListener("click", async () => {
+  syncBtn.disabled = true;
+  setStatus("Starting sync…");
   try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) throw new Error("No active tab");
+    jobStreetSyncPending = syncBtn.textContent === "Sync JobStreet";
     const res = await chrome.runtime.sendMessage({
       type: "APPLYTRACK_SYNC_PLATFORM",
-      platform,
+      tabId: tab.id,
     });
     if (!res?.ok) throw new Error(res?.error || "Sync failed");
+    if (res.pending) {
+      if (jobStreetSyncPending) setStatus("Loading JobStreet Applied Jobs…");
+      return;
+    }
+    jobStreetSyncPending = false;
 
     const summaryText = formatSummary(res.result?.summary);
     const conflicts = res.result?.summary?.conflicts?.length;
     setStatus(
       summaryText
-        ? `${platform} sync ✓ ${summaryText}`
-        : `${platform} sync ✓ (nothing to change)`,
+        ? `${res.platform} sync ✓ ${summaryText}`
+        : `${res.platform} sync ✓ (nothing to change)`,
       conflicts ? "" : "ok",
     );
     await renderActivity();
-    return { ok: true, summary: res.result?.summary ?? {} };
   } catch (err) {
+    jobStreetSyncPending = false;
     setStatus(String(err.message || err), "err");
-    return { ok: false, error: String(err.message || err) };
   } finally {
-    button.disabled = false;
+    syncBtn.disabled = jobStreetSyncPending;
   }
-}
-
-// The one sync button — Glints only.
-syncBtn.addEventListener("click", () => syncPlatform("Glints", syncBtn));
+});
 
 openBtn.addEventListener("click", async () => {
   const apiUrl = await getApiUrl();
@@ -222,3 +256,13 @@ optionsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
 
 renderActivity();
 renderAuth();
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.activity) return;
+  void renderActivity();
+  const latest = changes.activity.newValue?.[0];
+  if (!jobStreetSyncPending || latest?.platform !== "JobStreet") return;
+  if (latest.status !== "synced" && latest.label !== "JobStreet sync") return;
+  jobStreetSyncPending = false;
+  syncBtn.disabled = authLoggedIn.hidden;
+  setStatus(latest.error ?? latest.label, latest.error ? "err" : "ok");
+});

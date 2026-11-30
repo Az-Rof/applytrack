@@ -245,15 +245,15 @@ async function pullGlintsPayloads() {
   return { list, details, companies };
 }
 
-async function postGlintsSync({ apiUrl, apiKey, token, payloads }) {
-  const res = await fetch(`${apiUrl}/api/sync/glints`, {
+async function postPlatformSync({ apiUrl, apiKey, token, path, body }) {
+  const res = await fetch(apiUrl + path, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
       "X-ApplyTrack-Session": token,
     },
-    body: JSON.stringify({ payloads }),
+    body: JSON.stringify(body),
   });
 
   const data = await res.json().catch(() => ({}));
@@ -287,64 +287,145 @@ async function syncGlintsApplications() {
   }
 
   const payloads = await pullGlintsPayloads();
-  return postGlintsSync({ apiUrl, apiKey, token: session.token, payloads });
+  return postPlatformSync({
+    apiUrl, apiKey, token: session.token, path: "/api/sync/glints", body: { payloads },
+  });
 }
 
-// ---------------------------------------------------------------------------
-// One sync entry point for every platform
-// ---------------------------------------------------------------------------
+const JOBSTREET_APPLIED_JOBS = "https://id.jobstreet.com/id/my-activity/applied-jobs";
+const JOBSTREET_APPLIED_URL = /^https:\/\/id\.jobstreet\.com\/(?:id\/)?my-activity\/applied-jobs\/?(?:[?#]|$)/;
+const JOBSTREET_SYNC_TIMEOUT_MS = 25_000;
 
-/**
- * Satu fungsi sync di background worker — Glints only. JobStreet sync
- * dihapus pada 12 Nov 2026 (sync-nya gagal, fokus ke Glints). Popup mengirim
- * `{ type: "APPLYTRACK_SYNC_PLATFORM", platform: "Glints" }`; tipe pesan
- * lama (`APPLYTRACK_SYNC_GLINTS`) tetap diterima supaya popup lama tidak
- * rusak.
- *
- * Catatan: jangan daftarkan platform di sini tanpa fungsinya — referensi
- * ke fungsi yang tidak ada akan menggagalkan seluruh service worker saat
- * load (itu yang membuat sync gagal total di versi redesign pertama).
- */
-const PLATFORM_SYNC_RUNNERS = {
-  Glints: syncGlintsApplications,
-};
-
-async function syncPlatform(platform) {
-  const run = PLATFORM_SYNC_RUNNERS[platform];
-  if (!run) throw new Error(`Unknown platform: ${platform}`);
-  const result = await run();
-
-  const summary = result.summary ?? {};
-  const messageText = `${summary.created ?? 0} new · ${summary.updated ?? 0} updated · ${summary.unchanged ?? 0} unchanged`;
-  await logActivity({ status: "synced", label: `${platform} sync`, platform });
-  notify(
-    "Application sync finished",
-    messageText + (summary.conflicts?.length ? ` · ${summary.conflicts.length} conflicts` : ""),
-  );
-  return result;
+function syncPlatformForUrl(url) {
+  if (/^https:\/\/(?:[^./]+\.)*glints\.com(?:[/?#]|$)/i.test(url ?? "")) return "Glints";
+  if (/^https:\/\/id\.jobstreet\.com(?:[/?#]|$)/i.test(url ?? "")) return "JobStreet";
+  return null;
 }
+
+function jobStreetSyncKey(tabId) {
+  return "jobStreetSync:" + tabId;
+}
+
+async function reportSyncResult(platform, { created = 0, updated = 0, unchanged = 0, conflicts = [] }) {
+  const label = created + " new, " + updated + " updated, " + unchanged + " unchanged" +
+    (conflicts.length ? ", " + conflicts.length + " conflicts" : "");
+  await logActivity({ status: "synced", platform, label });
+  notify(platform + " sync finished", label);
+}
+
+async function reportSyncError(platform, error) {
+  await logActivity({ status: "error", label: platform + " sync", platform, error });
+  notify(platform + " sync failed", error);
+}
+
+async function startJobStreetSync(tab) {
+  const { apiUrl } = await getSettings();
+  const session = await requireSession(apiUrl);
+  const appliedTabs = JOBSTREET_APPLIED_URL.test(tab.url) ? [tab] : await chrome.tabs.query({
+    windowId: tab.windowId,
+    url: [JOBSTREET_APPLIED_JOBS + "*", "https://id.jobstreet.com/my-activity/applied-jobs*"],
+  });
+  const existingTab = appliedTabs.find((candidate) => JOBSTREET_APPLIED_URL.test(candidate.url ?? ""));
+  const syncTab = existingTab ?? await chrome.tabs.create({ active: false, windowId: tab.windowId });
+  const key = jobStreetSyncKey(syncTab.id);
+  const current = (await chrome.storage.session.get(key))[key];
+  if (current?.expiresAt > Date.now()) return;
+
+  const expiresAt = Date.now() + JOBSTREET_SYNC_TIMEOUT_MS;
+  await chrome.storage.session.set({ [key]: { expiresAt, apiUrl, email: session.email } });
+  try {
+    if (existingTab) await chrome.tabs.reload(syncTab.id);
+    else await chrome.tabs.update(syncTab.id, { url: JOBSTREET_APPLIED_JOBS });
+  } catch (err) {
+    await chrome.storage.session.remove(key);
+    if (!existingTab) await chrome.tabs.remove(syncTab.id).catch(() => {});
+    throw err;
+  }
+
+  setTimeout(() => {
+    void (async () => {
+      const pending = (await chrome.storage.session.get(key))[key];
+      if (pending?.expiresAt !== expiresAt) return;
+      await chrome.storage.session.remove(key);
+      await reportSyncError("JobStreet", "Applied Jobs did not load application data. Check that you are signed in to JobStreet, then press Sync again.");
+    })().catch(() => {});
+  }, JOBSTREET_SYNC_TIMEOUT_MS);
+}
+
+// A page response can be used once, after the user starts sync for that tab.
+let jobStreetSyncQueue = Promise.resolve();
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type !== "APPLYTRACK_SYNC_JOBSTREET" || sender.frameId !== 0 ||
+    !sender.tab?.id || !JOBSTREET_APPLIED_URL.test(sender.url ?? "") ||
+    !Array.isArray(message.jobs)) return;
+
+  jobStreetSyncQueue = jobStreetSyncQueue.then(async () => {
+    const key = jobStreetSyncKey(sender.tab.id);
+    const pending = (await chrome.storage.session.get(key))[key];
+    if (!pending || pending.expiresAt <= Date.now()) {
+      sendResponse({ skipped: true });
+      return;
+    }
+    await chrome.storage.session.remove(key);
+
+    const { apiUrl, apiKey } = await getSettings();
+    const session = await requireSession(apiUrl);
+    if (pending.apiUrl !== apiUrl || pending.email !== session.email) {
+      throw new Error("Your ApplyTrack account changed. Press Sync again.");
+    }
+
+    const summary = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
+    for (let offset = 0; offset < message.jobs.length; offset += 100) {
+      const result = await postPlatformSync({
+        apiUrl, apiKey, token: session.token, path: "/api/sync/jobstreet",
+        body: { jobs: message.jobs.slice(offset, offset + 100) },
+      });
+      summary.created += result.summary.created;
+      summary.updated += result.summary.updated;
+      summary.unchanged += result.summary.unchanged;
+      summary.conflicts.push(...result.summary.conflicts);
+    }
+    await reportSyncResult("JobStreet", summary);
+    sendResponse({ ok: true });
+  }).catch(async (err) => {
+    const error = String(err.message || err);
+    sendResponse({ ok: false, error });
+    await reportSyncError("JobStreet", error).catch(() => {});
+  });
+  return true;
+});
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  const platform =
-    message?.type === "APPLYTRACK_SYNC_PLATFORM"
-      ? message.platform
-      : message?.type === "APPLYTRACK_SYNC_GLINTS"
-        ? "Glints"
-        : null;
-  if (!platform) return;
+  const type = message?.type;
+  if (type !== "APPLYTRACK_GET_SYNC_TARGET" && type !== "APPLYTRACK_SYNC_PLATFORM") return;
 
   (async () => {
+    let platform;
     try {
-      const result = await syncPlatform(platform);
-      sendResponse({ ok: true, result });
+      const tab = await chrome.tabs.get(message.tabId);
+      platform = syncPlatformForUrl(tab.url);
+      if (type === "APPLYTRACK_GET_SYNC_TARGET") {
+        sendResponse({ platform });
+        return;
+      }
+      if (!platform) throw new Error("Open a Glints or JobStreet tab to sync.");
+      if (platform === "JobStreet") {
+        await startJobStreetSync(tab);
+        sendResponse({ ok: true, pending: true, platform });
+        return;
+      }
+
+      const result = await syncGlintsApplications();
+      await reportSyncResult(platform, result.summary);
+      sendResponse({ ok: true, result, platform });
     } catch (err) {
       const error = String(err.message || err);
-      await logActivity({ status: "error", label: `${platform} sync`, platform, error });
-      notify(`${platform} sync failed`, `${error} — then press Sync again`);
       sendResponse({ ok: false, error });
+      if (platform && type === "APPLYTRACK_SYNC_PLATFORM") {
+        await reportSyncError(platform, error).catch(() => {});
+      }
     }
   })();
-
   return true;
 });
 

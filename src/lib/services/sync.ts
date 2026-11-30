@@ -113,16 +113,15 @@ async function findExisting(
 
   // Cross-source fallback: the Chrome extension may have captured the same
   // job under its real page URL — the Glints job UUID appears in Glints URLs.
-  const byUrlFragment = await prisma.application.findFirst({
-    where: {
-      userId,
-      jobUrl: { contains: candidate.jobExternalId },
-    },
-    include: {
-      statusHistory: { orderBy: { changedAt: "desc" }, take: 1, select: { note: true, changedAt: true } },
-    },
-  });
-  if (byUrlFragment) return byUrlFragment;
+  if (candidate.platform === "Glints") {
+    const byUrlFragment = await prisma.application.findFirst({
+      where: { userId, platform: candidate.platform, jobUrl: { contains: candidate.jobExternalId } },
+      include: {
+        statusHistory: { orderBy: { changedAt: "desc" }, take: 1, select: { note: true, changedAt: true } },
+      },
+    });
+    if (byUrlFragment) return byUrlFragment;
+  }
 
   // Same canonical URL already imported.
   return prisma.application
@@ -206,7 +205,9 @@ async function updateExistingApplication(
     data.salary = candidate.salary;
     changed = true;
   }
-  if (!existing.externalId) {
+  const isJobStreetFallbackId = candidate.platform === "JobStreet" &&
+    existing.externalId === `job-${candidate.jobExternalId}`;
+  if (!existing.externalId || (isJobStreetFallbackId && existing.externalId !== candidate.externalId)) {
     data.externalId = candidate.externalId;
     changed = true;
   }
@@ -281,6 +282,11 @@ async function updateExistingApplication(
         reason: "auto-reject",
       },
     };
+  }
+
+  if (candidate.platform === "JobStreet" && last.at <= existing.lastStatusChangeAt) {
+    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
+    return { changed };
   }
 
   data.status = targetStatus;

@@ -1,46 +1,46 @@
-import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { after } from "next/server";
 import { z } from "zod";
-import { createSession, publicUser, setSessionCookie } from "@/lib/auth";
+import { accountEmailSchema, isAccountEmailConfigured, newPasswordSchema, sendAccountEmail } from "@/lib/auth-email";
 import { hashPassword } from "@/lib/password";
 import { prisma } from "@/lib/prisma";
-import { handleError, ok } from "@/lib/api";
+import { fail, handleError, ok } from "@/lib/api";
 
 const registerSchema = z.object({
-  email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  email: accountEmailSchema,
+  password: newPasswordSchema,
   name: z.string().trim().max(100).optional(),
 });
 
 /**
  * POST /api/auth/register  { email, password, name? }
- * Creates the account, logs it in (session cookie) and returns the user.
- * The user is identified by `id` from then on — the email is only the
- * login name. Open registration: for a shared/public deployment, gate this
- * route or remove it and create users directly in the database.
+ * Creates an account that requires email verification before sign-in.
  */
 export async function POST(request: Request) {
   try {
-    const { email, password, name } = registerSchema.parse(await request.json());
+    const { email, password, name } = registerSchema.parse(await request.json().catch(() => null));
+    if (!isAccountEmailConfigured()) return fail("Email delivery is unavailable. Ask the administrator to configure it.", 503);
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
-      return NextResponse.json(
-        { error: "An account with this email already exists. Log in instead." },
-        { status: 409 },
-      );
+      return fail("An account with this email already exists. Log in or request a verification email.", 409);
     }
 
-    const user = await prisma.user.create({
+    await prisma.user.create({
       data: {
         email,
         passwordHash: await hashPassword(password),
         name: name || null,
+        emailVerificationRequired: true,
       },
     });
 
-    const token = await createSession(user.id);
-    return setSessionCookie(ok({ user: publicUser(user) }, { status: 201 }), token);
+    after(() => sendAccountEmail(email, "VERIFY_EMAIL"));
+    return ok({ requiresEmailVerification: true }, { status: 201 });
   } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return fail("An account with this email already exists. Log in or request a verification email.", 409);
+    }
     return handleError(err);
   }
 }

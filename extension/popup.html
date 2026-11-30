@@ -62,6 +62,9 @@
       }
       .auth-hint { color: #94a3b8; font-size: 11px; margin: 8px 0 0; }
       .section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin: 12px 0 6px; }
+      dialog { max-width: 260px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; color: #0f172a; }
+      dialog::backdrop { background: #0f172a66; }
+      dialog p { margin: 0 0 12px; font-size: 13px; }
     </style>
   </head>
   <body>
@@ -80,6 +83,10 @@
           <input id="authPassword" type="password" placeholder="Password" autocomplete="current-password" />
           <button id="authLogin">Log in</button>
           <p class="auth-hint">Same email + password as the dashboard. No account yet? Register on the dashboard first.</p>
+          <div class="auth-row" style="margin-top:8px;">
+            <button type="button" class="auth-btn" data-email-mode="reset">Forgot password?</button>
+            <button type="button" class="auth-btn" data-email-mode="verify">Resend verification</button>
+          </div>
         </div>
         <div id="authLoggedIn" hidden>
           <div class="auth-row">
@@ -91,7 +98,7 @@
       <div class="status" id="status"></div>
 
       <div class="row">
-        <button id="syncGlints">Sync Glints applications</button>
+        <button id="sync" disabled>Sync applications</button>
       </div>
       <p class="section-label">Capture</p>
       <div class="row">
@@ -105,6 +112,15 @@
       <h2>Recent activity</h2>
       <ul id="activity"></ul>
     </div>
+    <dialog id="confirmJobStreet" aria-labelledby="confirmJobStreetText">
+      <form method="dialog">
+        <p id="confirmJobStreetText">Confirm that you submitted this JobStreet application.</p>
+        <div class="row">
+          <button value="cancel" class="secondary" autofocus>Cancel</button>
+          <button value="applied">Mark as applied</button>
+        </div>
+      </form>
+    </dialog>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -36,6 +36,14 @@ async function refreshAccount() {
 }
 refreshAccount();
 
+for (const button of document.querySelectorAll("[data-email-mode]")) {
+  button.addEventListener("click", async () => {
+    const url = new URL("/login", apiUrl.value.trim() || DEFAULTS.apiUrl);
+    url.searchParams.set("mode", button.dataset.emailMode);
+    await chrome.tabs.create({ url: url.href });
+  });
+}
+
 accLoginBtn.addEventListener("click", async () => {
   const email = accEmail.value.trim();
   const password = accPassword.value;

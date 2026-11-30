@@ -44,6 +44,8 @@
         <input id="accEmail" type="email" placeholder="Email" autocomplete="email" />
         <input id="accPassword" type="password" placeholder="Password" autocomplete="current-password" style="margin-top:8px;" />
         <button id="accLogin" style="margin-top:10px;">Log in</button>
+        <button type="button" data-email-mode="reset">Forgot password?</button>
+        <button type="button" data-email-mode="verify">Resend verification</button>
         <p class="hint">Same email + password as the dashboard. No account yet? Register on the dashboard first.</p>
       </div>
       <div id="accountLoggedIn" hidden>
@@ -61,7 +63,7 @@
 
       <div class="checkbox">
         <input id="autoCapture" type="checkbox" />
-        <label for="autoCapture" style="margin:0; text-transform:none; font-size:14px; color:#334155;">Auto-capture applications when I click Apply</label>
+        <label for="autoCapture" style="margin:0; text-transform:none; font-size:14px; color:#334155;">Automatically capture job applications</label>
       </div>
 
       <button id="save">Save</button><span id="saved"></span>

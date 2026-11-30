@@ -27,16 +27,24 @@ function hashToken(token: string): string {
 }
 
 /** Create a session row and return the raw token (show it once). */
-export async function createSession(userId: string): Promise<string> {
+export async function createSession(userId: string, passwordHash: string): Promise<string | null> {
   const token = randomBytes(32).toString("base64url");
-  await prisma.session.create({
-    data: {
-      userId,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + SESSION_MAX_AGE * 1000),
-    },
+  return prisma.$transaction(async (tx) => {
+    // Serialize session creation with a concurrent password reset.
+    const current = await tx.user.updateMany({
+      where: { id: userId, passwordHash },
+      data: { passwordHash },
+    });
+    if (!current.count) return null;
+    await tx.session.create({
+      data: {
+        userId,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + SESSION_MAX_AGE * 1000),
+      },
+    });
+    return token;
   });
-  return token;
 }
 
 /** Resolve a raw session token to its user (null when unknown/expired). */
@@ -47,6 +55,7 @@ export async function getUserBySessionToken(token: string | null | undefined) {
     include: { user: true },
   });
   if (!session) return null;
+  if (session.user.emailVerificationRequired && !session.user.emailVerifiedAt) return null;
   if (session.expiresAt.getTime() < Date.now()) {
     // Lazy cleanup of the expired row.
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
@@ -118,7 +127,7 @@ export function extensionApiKeyError(
   return null;
 }
 
-/** Set the session cookie on a response (used by /api/auth/login|register). */
+/** Set the session cookie on a successful login. */
 export function setSessionCookie(response: NextResponse, token: string) {
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,

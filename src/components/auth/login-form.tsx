@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Loader2, UserPlus } from "lucide-react";
+import { AccountEmailRequestForm } from "@/components/auth/account-email-forms";
 
 const DEMO_EMAIL = "demo@applytrack.dev";
 const DEMO_PASSWORD = "demo12345";
@@ -18,10 +20,13 @@ export function LoginForm() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<null | "login" | "register" | "demo">(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const emailMode = params.get("mode");
 
   async function submit(kind: "login" | "register" | "demo") {
     setBusy(kind);
     setError(null);
+    setNotice(null);
     try {
       const body =
         kind === "demo"
@@ -41,6 +46,13 @@ export function LoginForm() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Something went wrong");
+      if (kind === "register") {
+        setPassword("");
+        setMode("login");
+        setNotice("Check your inbox for a verification link, then log in.");
+        setBusy(null);
+        return;
+      }
 
       router.replace(next.startsWith("/") && !next.startsWith("//") ? next : "/");
       router.refresh();
@@ -48,6 +60,10 @@ export function LoginForm() {
       setError(err instanceof Error ? err.message : "Something went wrong");
       setBusy(null);
     }
+  }
+
+  if (emailMode === "verify" || emailMode === "reset") {
+    return <AccountEmailRequestForm key={emailMode} mode={emailMode} initialEmail={email} />;
   }
 
   return (
@@ -135,10 +151,11 @@ export function LoginForm() {
         />
 
         {error && (
-          <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
             {error}
           </p>
         )}
+        {notice && <p role="status" className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800">{notice}</p>}
 
         <button
           type="submit"
@@ -155,6 +172,11 @@ export function LoginForm() {
           {mode === "register" ? "Create account" : "Log in"}
         </button>
       </form>
+
+      <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-brand-700">
+        <Link href="/login?mode=reset" className="hover:underline">Forgot password?</Link>
+        <Link href="/login?mode=verify" className="hover:underline">Resend verification email</Link>
+      </div>
 
       <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
         <span className="h-px flex-1 bg-slate-200" />

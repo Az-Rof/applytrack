@@ -374,16 +374,18 @@ export function extractGlintsCandidates(har: unknown): {
   const details: unknown[] = [];
 
   for (const entry of entries) {
-    const json = decodeEntry(entry) as
-      | (ParsedJson & { getApplications?: { data?: unknown } })
-      | undefined;
-    if (!json) continue;
-
-    const url = entry.request.url;
+    const url = entry?.request?.url;
+    if (typeof url !== "string" || !entry.response) continue;
     const isDetail = /\/api\/me\/applications\/[0-9a-f-]{36}/i.test(url);
     const isCompanies = /\/api\/companies\b/i.test(url);
     const isList = url.includes("/api/me/applications") && !isDetail;
     const isGraphQL = url.includes("/api/graphql") && url.includes("getApplications");
+    if (!isDetail && !isCompanies && !isList && !isGraphQL) continue;
+
+    const json = decodeEntry(entry) as
+      | (ParsedJson & { getApplications?: { data?: unknown } })
+      | undefined;
+    if (!json) continue;
 
     if (isCompanies) {
       agg.absorbCompanies(json);

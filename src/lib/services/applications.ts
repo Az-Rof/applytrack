@@ -102,31 +102,41 @@ export async function createApplication(
     }
   }
 
-  const application = await prisma.application.create({
-    data: {
-      userId,
-      jobTitle: input.jobTitle,
-      companyName: input.companyName,
-      platform: input.platform,
-      location: input.location || null,
-      jobUrl: normalized,
-      employmentType: input.employmentType || null,
-      salary: input.salary || null,
-      notes: input.notes || null,
-      appliedAt: input.appliedAt ?? new Date(),
-      status: input.status ?? "APPLIED",
-      source: input.source ?? "MANUAL",
-      statusHistory: {
-        create: {
-          oldStatus: null,
-          newStatus: input.status ?? "APPLIED",
-          note: "Application created",
+  try {
+    const application = await prisma.application.create({
+      data: {
+        userId,
+        jobTitle: input.jobTitle,
+        companyName: input.companyName,
+        platform: input.platform,
+        location: input.location || null,
+        jobUrl: normalized,
+        employmentType: input.employmentType || null,
+        salary: input.salary || null,
+        notes: input.notes || null,
+        appliedAt: input.appliedAt ?? new Date(),
+        status: input.status ?? "APPLIED",
+        source: input.source ?? "MANUAL",
+        statusHistory: {
+          create: {
+            oldStatus: null,
+            newStatus: input.status ?? "APPLIED",
+            note: "Application created",
+          },
         },
       },
-    },
-  });
+    });
 
-  return { application, duplicate: false as const };
+    return { application, duplicate: false as const };
+  } catch (err) {
+    if (normalized && err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const existing = await prisma.application.findUnique({
+        where: { userId_jobUrl: { userId, jobUrl: normalized } },
+      });
+      if (existing) return { application: existing, duplicate: true as const };
+    }
+    throw err;
+  }
 }
 
 export async function updateApplication(
