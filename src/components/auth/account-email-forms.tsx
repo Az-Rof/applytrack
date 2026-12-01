@@ -7,7 +7,10 @@ import { useState, type FormEvent } from "react";
 type EmailMode = "verify" | "reset";
 type Result = { error?: string; message?: string };
 
-async function postAccountEmail(action: "request" | "complete", body: Record<string, string>) {
+async function postAccountEmail(
+  action: "request" | "complete",
+  body: Record<string, string>,
+) {
   const res = await fetch(`/api/auth/email/${action}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -20,19 +23,42 @@ async function postAccountEmail(action: "request" | "complete", body: Record<str
 async function requestEmail(email: string, mode: EmailMode): Promise<Result> {
   try {
     await postAccountEmail("request", { email, mode });
-    return { message: "If this address is eligible, you'll receive an email with a link shortly." };
+    return {
+      message:
+        "If this address is eligible, you'll receive an email with a link shortly.",
+    };
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Could not request an email." };
+    return {
+      error: err instanceof Error ? err.message : "Could not request an email.",
+    };
   }
 }
 
 function ResultMessage({ result }: { result: Result }) {
-  if (result.error) return <p role="alert" className="text-sm text-rose-700">{result.error}</p>;
-  if (result.message) return <p role="status" className="text-sm text-brand-800">{result.message}</p>;
+  if (result.error) {
+    return (
+      <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+        {result.error}
+      </p>
+    );
+  }
+  if (result.message) {
+    return (
+      <p role="status" className="text-xs text-indigo-700 dark:text-indigo-300">
+        {result.message}
+      </p>
+    );
+  }
   return null;
 }
 
-export function AccountEmailRequestForm({ mode, initialEmail }: { mode: EmailMode; initialEmail: string }) {
+export function AccountEmailRequestForm({
+  mode,
+  initialEmail,
+}: {
+  mode: EmailMode;
+  initialEmail: string;
+}) {
   const [email, setEmail] = useState(initialEmail);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>({});
@@ -47,18 +73,41 @@ export function AccountEmailRequestForm({ mode, initialEmail }: { mode: EmailMod
 
   return (
     <form onSubmit={submit} className="card w-full max-w-sm space-y-4 p-6 sm:p-8">
-      <h1 className="text-lg font-bold text-slate-900">{verify ? "Verify your email" : "Forgot your password?"}</h1>
-      <p className="text-sm text-slate-600">Enter the email address you use for ApplyTrack.</p>
-      <label className="block text-sm font-medium text-slate-700">
-        Email
-        <input className="input mt-1" type="email" autoComplete="email" required maxLength={254}
-          value={email} onChange={(event) => setEmail(event.target.value)} />
-      </label>
+      <h1 className="text-lg font-bold text-[#1C1C1C] dark:text-white">
+        {verify ? "Verify your email" : "Forgot your password?"}
+      </h1>
+      <p className="text-sm text-slate-600 dark:text-zinc-400">
+        Enter the email address you use for ApplyTrack.
+      </p>
+      <div>
+        <label className="label" htmlFor="account-email-input">
+          Email
+        </label>
+        <input
+          id="account-email-input"
+          className="input"
+          type="email"
+          autoComplete="email"
+          required
+          maxLength={254}
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+        />
+      </div>
       <ResultMessage result={result} />
       <button type="submit" className="btn-primary w-full" disabled={busy}>
-        {busy ? "Sending…" : verify ? "Send verification link" : "Send reset link"}
+        {busy
+          ? "Sending…"
+          : verify
+            ? "Send verification link"
+            : "Send reset link"}
       </button>
-      <Link className="block text-center text-sm text-brand-700 hover:underline" href="/login">Back to login</Link>
+      <Link
+        className="block text-center text-sm text-indigo-600 hover:underline dark:text-indigo-400"
+        href="/login"
+      >
+        Back to login
+      </Link>
     </form>
   );
 }
@@ -84,14 +133,27 @@ export function AccountEmailActionForm() {
     setResult({});
     try {
       const token = window.location.hash.slice(1);
-      if (!token) throw new Error("This link is missing a token. Request a new link below.");
+      if (!token) {
+        throw new Error(
+          "This link is missing a token. Request a new link below.",
+        );
+      }
       await postAccountEmail("complete", { mode, token, password });
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
       setPassword("");
       setConfirmation("");
       setCompleted(true);
     } catch (err) {
-      setResult({ error: err instanceof Error ? err.message : "Something went wrong. Try again." });
+      setResult({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Something went wrong. Try again.",
+      });
     } finally {
       setBusy(false);
     }
@@ -100,34 +162,80 @@ export function AccountEmailActionForm() {
   const validMode = mode === "verify" || mode === "reset";
   return (
     <div className="card w-full max-w-sm space-y-4 p-6 sm:p-8">
-      <h1 className="text-lg font-bold text-slate-900">
-        {completed ? verify ? "Email verified" : "Password updated" : validMode ? verify ? "Verify your email" : "Reset your password" : "Invalid link"}
+      <h1 className="text-lg font-bold text-[#1C1C1C] dark:text-white">
+        {completed
+          ? verify
+            ? "Email verified"
+            : "Password updated"
+          : validMode
+            ? verify
+              ? "Verify your email"
+              : "Reset your password"
+            : "Invalid link"}
       </h1>
       {completed ? (
-        <Link href="/login" className="btn-primary w-full">Continue to login</Link>
+        <Link href="/login" className="btn-primary w-full">
+          Continue to login
+        </Link>
       ) : validMode ? (
         <form onSubmit={submit} className="space-y-4">
-          {verify && <p className="text-sm text-slate-600">Enter your existing ApplyTrack password to confirm this address.</p>}
-          <label className="block text-sm font-medium text-slate-700">
-            {verify ? "Current password" : "New password"}
-            <input className="input mt-1" type="password" autoComplete={verify ? "current-password" : "new-password"}
-              minLength={verify ? undefined : 8} maxLength={1024} required value={password}
-              onChange={(event) => setPassword(event.target.value)} />
-          </label>
-          {!verify && (
-            <label className="block text-sm font-medium text-slate-700">
-              Confirm new password
-              <input className="input mt-1" type="password" autoComplete="new-password" required maxLength={1024}
-                value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+          {verify && (
+            <p className="text-sm text-slate-600 dark:text-zinc-400">
+              Enter your existing ApplyTrack password to confirm this address.
+            </p>
+          )}
+          <div>
+            <label className="label" htmlFor="action-password">
+              {verify ? "Current password" : "New password"}
             </label>
+            <input
+              id="action-password"
+              className="input"
+              type="password"
+              autoComplete={verify ? "current-password" : "new-password"}
+              minLength={verify ? undefined : 8}
+              maxLength={1024}
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </div>
+          {!verify && (
+            <div>
+              <label className="label" htmlFor="action-confirm">
+                Confirm new password
+              </label>
+              <input
+                id="action-confirm"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                required
+                maxLength={1024}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+              />
+            </div>
           )}
           <ResultMessage result={result} />
           <button type="submit" className="btn-primary w-full" disabled={busy}>
             {busy ? "Saving…" : verify ? "Verify email" : "Save new password"}
           </button>
-          <Link className="block text-center text-sm text-brand-700 hover:underline" href={`/login?mode=${mode}`}>Request a new link</Link>
+          <Link
+            className="block text-center text-sm text-indigo-600 hover:underline dark:text-indigo-400"
+            href={`/login?mode=${mode}`}
+          >
+            Request a new link
+          </Link>
         </form>
-      ) : <Link href="/login" className="text-sm text-brand-700 hover:underline">Back to login</Link>}
+      ) : (
+        <Link
+          href="/login"
+          className="text-sm text-indigo-600 hover:underline dark:text-indigo-400"
+        >
+          Back to login
+        </Link>
+      )}
     </div>
   );
 }
@@ -143,13 +251,24 @@ export function EmailVerificationNotice({ email }: { email: string }) {
   }
 
   return (
-    <section className="card mb-6 space-y-2 p-4 text-sm text-slate-700">
-      <h2 className="font-semibold text-slate-900">Verify your email address</h2>
-      <p>Confirm {email} is your ApplyTrack account address.</p>
-      <button type="button" className="btn-secondary" onClick={() => void send()} disabled={busy}>
+    <section className="card flex flex-col gap-3 border-amber-200/80 bg-amber-50/50 p-4 text-sm text-slate-700 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-zinc-200">
+      <div>
+        <h2 className="font-semibold text-[#1C1C1C] dark:text-white">
+          Verify your email address
+        </h2>
+        <p className="text-xs text-slate-600 dark:text-zinc-300">
+          Confirm {email} is your ApplyTrack account address.
+        </p>
+        <ResultMessage result={result} />
+      </div>
+      <button
+        type="button"
+        className="btn-secondary shrink-0 !px-3.5 !py-1.5 !text-xs"
+        onClick={() => void send()}
+        disabled={busy}
+      >
         {busy ? "Sending…" : "Send verification link"}
       </button>
-      <ResultMessage result={result} />
     </section>
   );
 }

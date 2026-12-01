@@ -39,11 +39,14 @@ export function LoginForm() {
                 : {}),
             };
 
-      const res = await fetch(`/api/auth/${kind === "register" ? "register" : "login"}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const res = await fetch(
+        `/api/auth/${kind === "register" ? "register" : "login"}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Something went wrong");
       if (kind === "register") {
@@ -63,32 +66,38 @@ export function LoginForm() {
   }
 
   if (emailMode === "verify" || emailMode === "reset") {
-    return <AccountEmailRequestForm key={emailMode} mode={emailMode} initialEmail={email} />;
+    return (
+      <AccountEmailRequestForm
+        key={emailMode}
+        mode={emailMode}
+        initialEmail={email}
+      />
+    );
   }
 
   return (
     <div className="card w-full max-w-sm p-6 sm:p-8">
       <div className="mb-6 text-center">
-        <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-md shadow-brand-500/30">
+        <span className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#1C1C1C] text-sm font-bold text-white dark:bg-indigo-500">
           AT
         </span>
-        <h1 className="text-lg font-bold tracking-tight text-slate-900">
+        <h1 className="text-lg font-bold tracking-tight text-[#1C1C1C] dark:text-white">
           ApplyTrack
         </h1>
-        <p className="mt-1 text-sm text-slate-500">
+        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
           {mode === "login"
             ? "Log in with your email and password."
             : "Create your account — one email, one password."}
         </p>
       </div>
 
-      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-medium">
+      <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-medium dark:bg-white/5">
         <button
           type="button"
           className={
             mode === "login"
-              ? "rounded-lg bg-white py-1.5 text-slate-900 shadow-sm"
-              : "rounded-lg py-1.5 text-slate-500"
+              ? "rounded-lg bg-white py-1.5 text-[#1C1C1C] shadow-sm dark:bg-[#1C1E24] dark:text-white"
+              : "rounded-lg py-1.5 text-slate-500 dark:text-zinc-400"
           }
           onClick={() => {
             setMode("login");
@@ -101,8 +110,8 @@ export function LoginForm() {
           type="button"
           className={
             mode === "register"
-              ? "rounded-lg bg-white py-1.5 text-slate-900 shadow-sm"
-              : "rounded-lg py-1.5 text-slate-500"
+              ? "rounded-lg bg-white py-1.5 text-[#1C1C1C] shadow-sm dark:bg-[#1C1E24] dark:text-white"
+              : "rounded-lg py-1.5 text-slate-500 dark:text-zinc-400"
           }
           onClick={() => {
             setMode("register");
@@ -142,7 +151,9 @@ export function LoginForm() {
         <input
           className="input"
           type="password"
-          placeholder={mode === "register" ? "Password (min. 8 characters)" : "Password"}
+          placeholder={
+            mode === "register" ? "Password (min. 8 characters)" : "Password"
+          }
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete={mode === "register" ? "new-password" : "current-password"}
@@ -151,11 +162,21 @@ export function LoginForm() {
         />
 
         {error && (
-          <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <p
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+          >
             {error}
           </p>
         )}
-        {notice && <p role="status" className="rounded-lg bg-brand-50 px-3 py-2 text-sm text-brand-800">{notice}</p>}
+        {notice && (
+          <p
+            role="status"
+            className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200"
+          >
+            {notice}
+          </p>
+        )}
 
         <button
           type="submit"
@@ -173,29 +194,32 @@ export function LoginForm() {
         </button>
       </form>
 
-      <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-brand-700">
-        <Link href="/login?mode=reset" className="hover:underline">Forgot password?</Link>
-        <Link href="/login?mode=verify" className="hover:underline">Resend verification email</Link>
+      <div className="mt-4 flex flex-wrap justify-between gap-2 text-xs text-indigo-600 dark:text-indigo-400">
+        <Link href="/login?mode=reset" className="hover:underline">
+          Forgot password?
+        </Link>
+        <Link href="/login?mode=verify" className="hover:underline">
+          Resend verification email
+        </Link>
       </div>
 
-      <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
-        <span className="h-px flex-1 bg-slate-200" />
+      <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wide text-slate-300 dark:text-zinc-600">
+        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
         or
-        <span className="h-px flex-1 bg-slate-200" />
+        <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
       </div>
 
       <button
-        className="btn-ghost w-full text-xs"
+        className="btn-secondary w-full text-xs"
         onClick={() => void submit("demo")}
         disabled={busy !== null}
       >
         {busy === "demo" ? "Loading…" : "Try the demo account (sample data)"}
       </button>
 
-      <p className="mt-5 text-center text-[11px] leading-relaxed text-slate-400">
-        Your account is identified by its id — the email is only used to log
-        in. Demo account: demo@applytrack.dev / demo12345 (seeded sample
-        data; delete it in production).
+      <p className="mt-5 text-center text-[11px] leading-relaxed text-slate-400 dark:text-zinc-500">
+        Demo account: demo@applytrack.dev / demo12345 (seeded sample data;
+        delete in production).
       </p>
     </div>
   );

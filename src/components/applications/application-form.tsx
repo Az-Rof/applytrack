@@ -171,7 +171,7 @@ export function ApplicationForm({ mode, application }: Props) {
             ))}
           </select>
           {mode === "edit" && (
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
               Change status from the application detail page to keep history.
             </p>
           )}
@@ -226,7 +226,7 @@ function Field({
     <div>
       <label className="label">{label}</label>
       {children}
-      {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+      {error && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{error}</p>}
     </div>
   );
 }

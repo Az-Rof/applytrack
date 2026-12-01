@@ -51,14 +51,17 @@ export function JobFlagBadges({
   return (
     <span className={cn("inline-flex flex-wrap items-center gap-1", className)}>
       {closedLabel && (
-        <span title={closedTitle} className="badge bg-rose-100 text-rose-700 ring-rose-200">
+        <span
+          title={closedTitle}
+          className="badge bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30"
+        >
           {closedLabel}
         </span>
       )}
       {jobFlag && (
         <span
           title={`Platform moderation flag: ${jobFlag}`}
-          className="badge bg-amber-100 text-amber-800 ring-amber-200"
+          className="badge bg-amber-50 text-amber-800 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30"
         >
           {flagLabel(jobFlag)}
         </span>

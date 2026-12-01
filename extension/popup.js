@@ -4,6 +4,13 @@ const syncBtn = document.getElementById("sync");
 const openBtn = document.getElementById("open");
 const optionsBtn = document.getElementById("options");
 const activityEl = document.getElementById("activity");
+const clearActivityBtn = document.getElementById("clearActivity");
+const themeToggleBtn = document.getElementById("themeToggle");
+const autoCaptureToggle = document.getElementById("autoCaptureToggle");
+
+const tabDot = document.getElementById("tabDot");
+const tabName = document.getElementById("tabName");
+const tabPill = document.getElementById("tabPill");
 
 const authLoggedOut = document.getElementById("authLoggedOut");
 const authLoggedIn = document.getElementById("authLoggedIn");
@@ -12,6 +19,7 @@ const authPasswordInput = document.getElementById("authPassword");
 const authLoginBtn = document.getElementById("authLogin");
 const authLogoutBtn = document.getElementById("authLogout");
 const authEmailText = document.getElementById("authEmailText");
+const authAvatar = document.getElementById("authAvatar");
 let jobStreetSyncPending = false;
 
 function setStatus(message, kind = "") {
@@ -21,20 +29,76 @@ function setStatus(message, kind = "") {
 
 async function getApiUrl() {
   const { apiUrl } = await chrome.storage.sync.get({ apiUrl: "http://localhost:3000" });
-  // Guard against a trailing slash saved by an older settings page.
   return String(apiUrl || "http://localhost:3000").replace(/\/+$/, "") || "http://localhost:3000";
 }
 
+/* ------------------------------- theme --------------------------------- */
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+  themeToggleBtn.textContent = isDark ? "☀" : "☾";
+  themeToggleBtn.title = isDark ? "Switch to light mode" : "Switch to dark mode";
+}
+
+async function initPreferences() {
+  const { theme = "light", autoCapture = true } = await chrome.storage.sync.get({
+    theme: "light",
+    autoCapture: true,
+  });
+  applyTheme(theme);
+  autoCaptureToggle.checked = Boolean(autoCapture);
+}
+
+themeToggleBtn.addEventListener("click", async () => {
+  const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  const next = current === "dark" ? "light" : "dark";
+  applyTheme(next);
+  await chrome.storage.sync.set({ theme: next });
+});
+
+autoCaptureToggle.addEventListener("change", async () => {
+  await chrome.storage.sync.set({ autoCapture: autoCaptureToggle.checked });
+  setStatus(
+    autoCaptureToggle.checked ? "Auto-capture enabled." : "Auto-capture paused.",
+    "ok",
+  );
+});
+
 /* ------------------------------- auth ---------------------------------- */
-/**
- * Email + password auth (12 Nov 2026 — the old workspace-code auth is
- * gone). The login returns a session token; it is stored in extension
- * storage and sent as `X-ApplyTrack-Session` by the background worker.
- * The same email + password logs into the web dashboard.
- */
 async function getSession() {
   const res = await chrome.runtime.sendMessage({ type: "APPLYTRACK_GET_SESSION" });
   return res?.session ?? null;
+}
+
+function detectSupportedBoard(url) {
+  if (/glints\.com/i.test(url ?? "")) return "Glints";
+  if (/id\.jobstreet\.com/i.test(url ?? "")) return "JobStreet";
+  if (/linkedin\.com/i.test(url ?? "")) return "LinkedIn";
+  if (/indeed\.com/i.test(url ?? "")) return "Indeed";
+  if (/kalibrr\.com/i.test(url ?? "")) return "Kalibrr";
+  return null;
+}
+
+function renderTabBanner(tabUrl, syncPlatform) {
+  if (syncPlatform) {
+    tabDot.className = "tab-dot ready";
+    tabName.textContent = syncPlatform === "Indeed" ? "Indeed My jobs" : syncPlatform;
+    tabPill.textContent = "Ready to sync";
+    tabPill.className = "tab-pill ready";
+    return;
+  }
+  const board = detectSupportedBoard(tabUrl);
+  if (board) {
+    tabDot.className = "tab-dot ready";
+    tabName.textContent = board;
+    tabPill.textContent = "Capture ready";
+    tabPill.className = "tab-pill";
+    return;
+  }
+  tabDot.className = "tab-dot";
+  tabName.textContent = "Unsupported page";
+  tabPill.textContent = "No job board";
+  tabPill.className = "tab-pill";
 }
 
 async function renderAuth() {
@@ -42,23 +106,36 @@ async function renderAuth() {
   const loggedIn = Boolean(session);
   authLoggedOut.hidden = loggedIn;
   authLoggedIn.hidden = !loggedIn;
-  if (loggedIn) authEmailText.textContent = session.email ?? "Logged in";
+  if (loggedIn) {
+    const email = session.email ?? "Logged in";
+    authEmailText.textContent = email;
+    authAvatar.textContent = email.slice(0, 2).toUpperCase();
+  }
   captureBtn.disabled = !loggedIn;
   syncBtn.disabled = true;
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const target =
+    tab?.id &&
+    (await chrome.runtime
+      .sendMessage({ type: "APPLYTRACK_GET_SYNC_TARGET", tabId: tab.id })
+      .catch(() => null));
+  const platform = target?.platform ?? null;
+  renderTabBanner(tab?.url, platform);
+
   if (!loggedIn) {
     syncBtn.textContent = "Sync applications";
     setStatus("Log in above to sync and capture.");
     return;
   }
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const target = tab?.id && await chrome.runtime.sendMessage({
-    type: "APPLYTRACK_GET_SYNC_TARGET", tabId: tab.id,
-  }).catch(() => null);
-  const platform = target?.platform;
   syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
   syncBtn.disabled = !platform || jobStreetSyncPending;
-  if (!platform) setStatus("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
+  if (!platform) {
+    setStatus("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
+  } else {
+    setStatus("");
+  }
 }
 
 authLoginBtn.addEventListener("click", async () => {
@@ -80,8 +157,6 @@ authLoginBtn.addEventListener("click", async () => {
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 500) {
-      // The old database schema has no passwordHash column — the user
-      // hasn't run the migration yet; say so instead of a bare 500.
       throw new Error(
         "Server error — the database still needs the migration. In the project folder run: npm run db:migrate-auth",
       );
@@ -95,12 +170,10 @@ authLoginBtn.addEventListener("click", async () => {
       sessionApiUrl: apiUrl,
     });
     authPasswordInput.value = "";
-    setStatus(`Logged in as ${data.user?.email ?? email} ✓`, "ok");
     await renderAuth();
+    setStatus(`Logged in as ${data.user?.email ?? email} ✓`, "ok");
   } catch (err) {
     const raw = String(err.message || err);
-    // fetch() itself throws when the dev server is down — surface that
-    // clearly instead of the cryptic "Failed to fetch".
     const msg = /failed to fetch|networkerror|load failed/i.test(raw)
       ? `Can't reach the ApplyTrack server at ${apiUrl || "http://localhost:3000"} — is \`npm run dev\` running?`
       : raw;
@@ -124,24 +197,62 @@ for (const button of document.querySelectorAll("[data-email-mode]")) {
   });
 }
 
+function badgeForActivity(status) {
+  switch (status) {
+    case "error":
+      return { text: "Error", cls: "err" };
+    case "duplicate":
+      return { text: "Duplicate", cls: "dup" };
+    case "clicked_apply":
+      return { text: "Clicked Apply", cls: "dup" };
+    case "synced":
+      return { text: "Synced", cls: "ok" };
+    default:
+      return { text: "Captured", cls: "ok" };
+  }
+}
+
 async function renderActivity() {
-  const { activity = [] } = await chrome.storage.local.get({ activity: [] });
+  const [{ activity = [] }, apiUrl] = await Promise.all([
+    chrome.storage.local.get({ activity: [] }),
+    getApiUrl(),
+  ]);
   activityEl.innerHTML = "";
+  clearActivityBtn.hidden = activity.length === 0;
+
   if (!activity.length) {
-    activityEl.innerHTML = '<li>No captures yet.</li>';
+    activityEl.innerHTML =
+      '<li style="color:var(--text-muted);text-align:center;">No recent activity yet.</li>';
     return;
   }
+
   for (const item of activity) {
     const li = document.createElement("li");
-    const cls =
-      item.status === "error" ? "err" : item.status === "duplicate" ? "dup" : "ok";
-    li.className = cls;
-    li.innerHTML = `<span class="dot"></span>${escapeHtml(item.label)}<small>${escapeHtml(
-      item.platform || "",
-    )} · ${new Date(item.at).toLocaleString()}${item.error ? ` · ${escapeHtml(item.error)}` : ""}</small>`;
+    const badge = badgeForActivity(item.status);
+    if (item.id) {
+      li.className = "clickable";
+      li.title = "Open in ApplyTrack dashboard";
+      li.addEventListener("click", () => {
+        chrome.tabs.create({ url: `${apiUrl}/applications/${item.id}` });
+      });
+    }
+    li.innerHTML = `
+      <div class="act-top">
+        <span class="act-label">${escapeHtml(item.label)}</span>
+        <span class="act-badge ${badge.cls}">${escapeHtml(badge.text)}</span>
+      </div>
+      <small>${escapeHtml(item.platform || "ApplyTrack")} · ${new Date(item.at).toLocaleString()}${
+        item.error ? ` · ${escapeHtml(item.error)}` : ""
+      }</small>
+    `;
     activityEl.appendChild(li);
   }
 }
+
+clearActivityBtn.addEventListener("click", async () => {
+  await chrome.storage.local.set({ activity: [] });
+  await renderActivity();
+});
 
 function escapeHtml(value) {
   const div = document.createElement("div");
@@ -162,7 +273,9 @@ function confirmJobStreetCapture() {
   const dialog = document.getElementById("confirmJobStreet");
   dialog.returnValue = "cancel";
   return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "applied"), { once: true });
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "applied"), {
+      once: true,
+    });
     dialog.showModal();
   });
 }
@@ -174,7 +287,9 @@ captureBtn.addEventListener("click", async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) throw new Error("No active tab");
 
-    const response = await chrome.tabs.sendMessage(tab.id, { type: "APPLYTRACK_SCRAPE" });
+    const response = await chrome.tabs.sendMessage(tab.id, {
+      type: "APPLYTRACK_SCRAPE",
+    });
     if (!response?.payload) throw new Error("Could not read this page");
     if (response.payload.platform === "JobStreet") {
       if (!(await confirmJobStreetCapture())) {
@@ -233,9 +348,10 @@ syncBtn.addEventListener("click", async () => {
     const summaryText = formatSummary(res.result?.summary);
     const conflicts = res.result?.summary?.conflicts?.length;
     setStatus(
-      res.result?.message ?? (summaryText
-        ? `${res.platform} sync ✓ ${summaryText}`
-        : `${res.platform} sync ✓ (nothing to change)`),
+      res.result?.message ??
+        (summaryText
+          ? `${res.platform} sync ✓ ${summaryText}`
+          : `${res.platform} sync ✓ (nothing to change)`),
       conflicts ? "" : "ok",
     );
     await renderActivity();
@@ -254,9 +370,17 @@ openBtn.addEventListener("click", async () => {
 
 optionsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
 
-renderActivity();
-renderAuth();
+void initPreferences();
+void renderActivity();
+void renderAuth();
+
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync") {
+    if (changes.theme) applyTheme(changes.theme.newValue);
+    if (changes.autoCapture) {
+      autoCaptureToggle.checked = Boolean(changes.autoCapture.newValue);
+    }
+  }
   if (area !== "local" || !changes.activity) return;
   void renderActivity();
   const latest = changes.activity.newValue?.[0];
