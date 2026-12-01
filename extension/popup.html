@@ -4,123 +4,597 @@
     <meta charset="utf-8" />
     <title>ApplyTrack</title>
     <style>
-      :root { color-scheme: light; }
-      * { box-sizing: border-box; }
+      :root {
+        --bg: #f7f9fb;
+        --surface: #ffffff;
+        --subtle: #f1f5f9;
+        --border: rgba(15, 23, 42, 0.09);
+        --border-strong: rgba(15, 23, 42, 0.16);
+        --text: #1c1c1c;
+        --text-muted: #64748b;
+        --text-faint: #94a3b8;
+        --primary: #1c1c1c;
+        --primary-hover: #333333;
+        --primary-text: #ffffff;
+        --accent: #6366f1;
+        --accent-soft: #eef2ff;
+        --ok-bg: #ecfdf5;
+        --ok-text: #047857;
+        --err-bg: #fff1f2;
+        --err-text: #be123c;
+        --warn-bg: #fffbeb;
+        --warn-text: #b45309;
+      }
+
+      :root[data-theme="dark"] {
+        --bg: #0e0f12;
+        --surface: #16171c;
+        --subtle: #1e2028;
+        --border: rgba(255, 255, 255, 0.09);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --text: #f4f4f5;
+        --text-muted: #a1a1aa;
+        --text-faint: #71717a;
+        --primary: #6366f1;
+        --primary-hover: #818cf8;
+        --primary-text: #ffffff;
+        --accent: #818cf8;
+        --accent-soft: rgba(99, 102, 241, 0.16);
+        --ok-bg: rgba(16, 185, 129, 0.14);
+        --ok-text: #6ee7b7;
+        --err-bg: rgba(244, 63, 94, 0.14);
+        --err-text: #fda4af;
+        --warn-bg: rgba(245, 158, 11, 0.14);
+        --warn-text: #fcd34d;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
       body {
-        width: 360px; margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
-        background: #f4f6fb; color: #0f172a;
+        width: 372px;
+        margin: 0;
+        font-family: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
       }
+
       header {
-        display: flex; align-items: center; gap: 10px; padding: 16px;
-        background: linear-gradient(135deg, #0b1220 0%, #3730a3 70%, #7c3aed 100%);
-        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 16px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
       }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
       .logo {
-        width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
-        background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.25);
-        color: #fff; font-size: 12px; font-weight: 700;
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        background: var(--primary);
+        color: var(--primary-text);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
       }
-      header h1 { font-size: 15px; margin: 0; letter-spacing: -.01em; }
-      header p { font-size: 11px; margin: 1px 0 0; color: #c7d2fe; }
-      .body { padding: 14px 16px 16px; }
+
+      header h1 {
+        font-size: 14px;
+        font-weight: 700;
+        margin: 0;
+        letter-spacing: -0.01em;
+      }
+
+      header p {
+        font-size: 11px;
+        margin: 1px 0 0;
+        color: var(--text-muted);
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .icon-btn {
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+        box-shadow: none;
+        transition: background 0.15s, color 0.15s;
+      }
+
+      .icon-btn:hover {
+        background: var(--subtle);
+        color: var(--text);
+        filter: none;
+      }
+
+      .body {
+        padding: 14px 16px 16px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 12px;
+        margin-bottom: 10px;
+      }
+
+      .auth-title {
+        font-size: 13px;
+        font-weight: 700;
+        margin-bottom: 8px;
+      }
+
+      input[type="email"],
+      input[type="password"] {
+        width: 100%;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 12px;
+        margin-bottom: 8px;
+        font-family: inherit;
+        outline: none;
+      }
+
+      input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+      }
+
       button {
-        width: 100%; border: 0; border-radius: 12px; padding: 10px 12px; font-size: 13px;
-        font-weight: 600; cursor: pointer; background: #4f46e5; color: #fff;
-        box-shadow: 0 4px 14px -6px rgba(79,70,229,.55); transition: filter .15s;
+        width: 100%;
+        border: 0;
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+        font-family: inherit;
+        cursor: pointer;
+        background: var(--primary);
+        color: var(--primary-text);
+        transition: opacity 0.15s, background 0.15s;
       }
-      button:hover { filter: brightness(1.07); }
-      button.secondary { background: #fff; color: #334155; border: 1px solid #e2e8f0; box-shadow: none; }
-      button.platform { background: #fff; color: #1e293b; border: 1px solid #e2e8f0; box-shadow: none; text-align: left; display: flex; justify-content: space-between; align-items: center; }
-      button.platform span.tag { font-size: 10px; font-weight: 700; color: #4f46e5; background: #eef2ff; border-radius: 999px; padding: 2px 8px; }
-      button.dark { background: #0b1220; box-shadow: none; }
-      button:disabled { opacity: .6; cursor: default; }
-      .row { display: flex; gap: 8px; margin-bottom: 10px; }
-      .status { font-size: 12px; line-height: 1.5; min-height: 18px; margin: 2px 0 10px; border-radius: 10px; padding: 0; }
-      .status.ok { color: #047857; }
-      .status.err { color: #be123c; }
-      h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin: 14px 0 6px; }
-      ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; }
-      li { background: #fff; border: 1px solid #e5e9f0; border-radius: 12px; padding: 9px 11px; margin-bottom: 6px; font-size: 12px; }
-      li small { display: block; color: #94a3b8; font-size: 10px; margin-top: 2px; }
-      .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; }
-      .ok .dot { background: #10b981; } .err .dot { background: #f43f5e; } .dup .dot { background: #f59e0b; }
-      .auth {
-        background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
-        padding: 11px; margin-bottom: 10px; font-size: 12px;
+
+      button:hover:not(:disabled) {
+        background: var(--primary-hover);
       }
-      .auth-title { font-weight: 700; margin-bottom: 8px; }
-      .auth input {
-        width: 100%; border: 1px solid #e2e8f0; border-radius: 9px; padding: 8px 10px;
-        font-size: 12px; margin-bottom: 8px; font-family: inherit;
+
+      button.secondary {
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border-strong);
       }
-      .auth input:focus { outline: 2px solid #c7d2fe; border-color: #818cf8; }
-      .auth-row { display: flex; align-items: center; gap: 8px; }
-      .auth-email { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      button.secondary:hover:not(:disabled) {
+        background: var(--subtle);
+      }
+
+      button.accent {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      button.accent:hover:not(:disabled) {
+        opacity: 0.92;
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+
+      .row {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+
+      .auth-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .avatar {
+        width: 26px;
+        height: 26px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        display: grid;
+        place-items: center;
+        font-size: 11px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .auth-email {
+        flex: 1;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .auth-btn {
-        width: auto; padding: 3px 10px; font-size: 11px; background: #fff; color: #4f46e5;
-        border: 1px solid #c7d2fe; box-shadow: none;
+        width: auto;
+        padding: 4px 10px;
+        font-size: 11px;
+        background: var(--surface);
+        color: var(--text-muted);
+        border: 1px solid var(--border-strong);
       }
-      .auth-hint { color: #94a3b8; font-size: 11px; margin: 8px 0 0; }
-      .section-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin: 12px 0 6px; }
-      dialog { max-width: 260px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; color: #0f172a; }
-      dialog::backdrop { background: #0f172a66; }
-      dialog p { margin: 0 0 12px; font-size: 13px; }
+
+      .auth-btn:hover:not(:disabled) {
+        background: var(--subtle);
+        color: var(--text);
+      }
+
+      .auth-hint {
+        color: var(--text-muted);
+        font-size: 11px;
+        line-height: 1.4;
+        margin: 8px 0 0;
+      }
+
+      .tab-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 11px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        margin-bottom: 10px;
+        font-size: 12px;
+      }
+
+      .tab-banner-label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 600;
+        min-width: 0;
+      }
+
+      .tab-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--text-faint);
+        flex-shrink: 0;
+      }
+
+      .tab-dot.ready {
+        background: #10b981;
+      }
+
+      .tab-pill {
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--subtle);
+        color: var(--text-muted);
+        flex-shrink: 0;
+      }
+
+      .tab-pill.ready {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 11px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        margin-bottom: 10px;
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .switch {
+        position: relative;
+        display: inline-block;
+        width: 34px;
+        height: 20px;
+        flex-shrink: 0;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .slider {
+        position: absolute;
+        inset: 0;
+        cursor: pointer;
+        border-radius: 999px;
+        background: var(--border-strong);
+        transition: 0.2s;
+      }
+
+      .slider:before {
+        content: "";
+        position: absolute;
+        height: 14px;
+        width: 14px;
+        left: 3px;
+        top: 3px;
+        border-radius: 50%;
+        background: #ffffff;
+        transition: 0.2s;
+      }
+
+      .switch input:checked + .slider {
+        background: var(--accent);
+      }
+
+      .switch input:checked + .slider:before {
+        transform: translateX(14px);
+      }
+
+      .status {
+        font-size: 11.5px;
+        line-height: 1.45;
+        min-height: 16px;
+        margin: 0 0 10px;
+        border-radius: 10px;
+        color: var(--text-muted);
+      }
+
+      .status.ok {
+        background: var(--ok-bg);
+        color: var(--ok-text);
+        padding: 7px 10px;
+      }
+
+      .status.err {
+        background: var(--err-bg);
+        color: var(--err-text);
+        padding: 7px 10px;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 12px 0 6px;
+      }
+
+      h2 {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-faint);
+        margin: 0;
+      }
+
+      .link-btn {
+        width: auto;
+        border: 0;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 11px;
+        font-weight: 500;
+        padding: 2px 4px;
+      }
+
+      .link-btn:hover:not(:disabled) {
+        background: transparent;
+        color: var(--text);
+      }
+
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 205px;
+        overflow-y: auto;
+      }
+
+      li {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 8px 10px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        transition: border-color 0.15s, background 0.15s;
+      }
+
+      li.clickable {
+        cursor: pointer;
+      }
+
+      li.clickable:hover {
+        border-color: var(--accent);
+      }
+
+      .act-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .act-label {
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .act-badge {
+        font-size: 10px;
+        font-weight: 600;
+        padding: 1.5px 6px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+
+      .act-badge.ok {
+        background: var(--ok-bg);
+        color: var(--ok-text);
+      }
+
+      .act-badge.dup {
+        background: var(--warn-bg);
+        color: var(--warn-text);
+      }
+
+      .act-badge.err {
+        background: var(--err-bg);
+        color: var(--err-text);
+      }
+
+      li small {
+        display: block;
+        color: var(--text-faint);
+        font-size: 10.5px;
+        margin-top: 3px;
+      }
+
+      dialog {
+        max-width: 280px;
+        border: 1px solid var(--border-strong);
+        border-radius: 14px;
+        padding: 16px;
+        background: var(--surface);
+        color: var(--text);
+      }
+
+      dialog::backdrop {
+        background: rgba(15, 23, 42, 0.5);
+      }
+
+      dialog p {
+        margin: 0 0 12px;
+        font-size: 13px;
+        line-height: 1.4;
+      }
     </style>
   </head>
   <body>
     <header>
-      <span class="logo">AT</span>
-      <div>
-        <h1>ApplyTrack</h1>
-        <p>Job applications, in one place.</p>
+      <div class="brand">
+        <span class="logo">AT</span>
+        <div>
+          <h1>ApplyTrack</h1>
+          <p>Job applications, in one place.</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="themeToggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">
+          ☀
+        </button>
+        <button type="button" id="options" class="icon-btn" title="Settings" aria-label="Settings">
+          ⚙
+        </button>
       </div>
     </header>
+
     <div class="body">
-      <div class="auth" id="authBox">
+      <div class="card" id="authBox">
         <div id="authLoggedOut">
-          <div class="auth-title">Log in to sync &amp; capture</div>
+          <div class="auth-title">Sign in to sync &amp; capture</div>
           <input id="authEmail" type="email" placeholder="Email" autocomplete="email" />
           <input id="authPassword" type="password" placeholder="Password" autocomplete="current-password" />
           <button id="authLogin">Log in</button>
-          <p class="auth-hint">Same email + password as the dashboard. No account yet? Register on the dashboard first.</p>
-          <div class="auth-row" style="margin-top:8px;">
+          <p class="auth-hint">Same email + password as the dashboard. Register on the dashboard first.</p>
+          <div class="auth-row" style="margin-top: 8px">
             <button type="button" class="auth-btn" data-email-mode="reset">Forgot password?</button>
             <button type="button" class="auth-btn" data-email-mode="verify">Resend verification</button>
           </div>
         </div>
         <div id="authLoggedIn" hidden>
           <div class="auth-row">
+            <span class="avatar" id="authAvatar">AT</span>
             <span class="auth-email" id="authEmailText"></span>
             <button id="authLogout" class="auth-btn">Log out</button>
           </div>
         </div>
       </div>
+
+      <div class="tab-banner" id="tabBanner">
+        <span class="tab-banner-label">
+          <span class="tab-dot" id="tabDot"></span>
+          <span id="tabName">Checking active tab…</span>
+        </span>
+        <span class="tab-pill" id="tabPill">—</span>
+      </div>
+
+      <div class="toggle-row">
+        <span>Auto-capture on Apply</span>
+        <label class="switch" title="Automatically capture job applications">
+          <input type="checkbox" id="autoCaptureToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
       <div class="status" id="status"></div>
 
       <div class="row">
-        <button id="sync" disabled>Sync applications</button>
-      </div>
-      <p class="section-label">Capture</p>
-      <div class="row">
-        <button id="capture" class="dark">Capture this job</button>
+        <button id="sync" class="accent" disabled>Sync applications</button>
       </div>
       <div class="row">
-        <button id="open" class="secondary">Open dashboard</button>
-        <button id="options" class="secondary">Settings</button>
+        <button id="capture">Capture this job</button>
+        <button id="open" class="secondary">Dashboard</button>
       </div>
 
-      <h2>Recent activity</h2>
+      <div class="section-head">
+        <h2>Recent activity</h2>
+        <button type="button" id="clearActivity" class="link-btn" hidden>Clear</button>
+      </div>
       <ul id="activity"></ul>
     </div>
+
     <dialog id="confirmJobStreet" aria-labelledby="confirmJobStreetText">
       <form method="dialog">
         <p id="confirmJobStreetText">Confirm that you submitted this JobStreet application.</p>
-        <div class="row">
+        <div class="row" style="margin-bottom: 0">
           <button value="cancel" class="secondary" autofocus>Cancel</button>
           <button value="applied">Mark as applied</button>
         </div>
       </form>
     </dialog>
+
     <script src="popup.js"></script>
   </body>
 </html>

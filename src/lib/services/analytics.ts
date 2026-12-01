@@ -212,3 +212,56 @@ export async function getStatusDistribution(userId: string) {
     count: g._count,
   }));
 }
+
+export type DailyActivityPoint = {
+  date: string;
+  count: number;
+};
+
+/**
+ * Dense daily count of submitted applications (excluding CLICKED_APPLY)
+ * over the past `days` days (default 168 = 24 weeks) for the Activity Heatmap.
+ */
+export async function getDailyActivity(
+  userId: string,
+  days = 168,
+): Promise<DailyActivityPoint[]> {
+  const today = new Date();
+  today.setHours(23, 59, 59, 999);
+  const start = new Date(today);
+  start.setDate(start.getDate() - (days - 1));
+  start.setHours(0, 0, 0, 0);
+
+  const apps = await prisma.application.findMany({
+    where: {
+      userId,
+      archived: false,
+      status: { not: "CLICKED_APPLY" },
+      appliedAt: { gte: start, lte: today },
+    },
+    select: { appliedAt: true },
+  });
+
+  const toDateKey = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  };
+
+  const counts = new Map<string, number>();
+  for (const app of apps) {
+    const key = toDateKey(app.appliedAt);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const points: DailyActivityPoint[] = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const key = toDateKey(d);
+    points.push({ date: key, count: counts.get(key) ?? 0 });
+  }
+
+  return points;
+}

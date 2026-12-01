@@ -35,6 +35,28 @@ function normalizeUrl(raw?: string | null): string | null {
   }
 }
 
+export type ApplicationSortField =
+  | "appliedAt"
+  | "jobTitle"
+  | "companyName"
+  | "platform"
+  | "status"
+  | "lastStatusChangeAt";
+
+export type SortDirection = "asc" | "desc";
+
+const SORT_FIELD_ALLOWLIST: Record<
+  ApplicationSortField,
+  keyof Prisma.ApplicationOrderByWithRelationInput
+> = {
+  appliedAt: "appliedAt",
+  jobTitle: "jobTitle",
+  companyName: "companyName",
+  platform: "platform",
+  status: "status",
+  lastStatusChangeAt: "lastStatusChangeAt",
+};
+
 export type ListFilters = {
   platform?: string;
   status?: ApplicationStatus;
@@ -44,6 +66,8 @@ export type ListFilters = {
   q?: string;
   take?: number;
   skip?: number;
+  sortBy?: ApplicationSortField;
+  sortDir?: SortDirection;
 };
 
 export async function listApplications(userId: string, filters: ListFilters = {}) {
@@ -66,10 +90,17 @@ export async function listApplications(userId: string, filters: ListFilters = {}
     };
   }
 
+  const sortColumn = filters.sortBy ? SORT_FIELD_ALLOWLIST[filters.sortBy] : "appliedAt";
+  const sortDir: Prisma.SortOrder = filters.sortDir === "asc" ? "asc" : "desc";
+  const orderBy: Prisma.ApplicationOrderByWithRelationInput[] = [
+    { [sortColumn ?? "appliedAt"]: sortDir },
+    ...(sortColumn !== "appliedAt" ? [{ appliedAt: "desc" as const }] : []),
+  ];
+
   const [items, total] = await Promise.all([
     prisma.application.findMany({
       where,
-      orderBy: { appliedAt: "desc" },
+      orderBy,
       take: filters.take ?? 50,
       skip: filters.skip ?? 0,
     }),
@@ -188,4 +219,72 @@ export async function deleteApplication(userId: string, id: string) {
   if (!existing) return false;
   await prisma.application.delete({ where: { id } });
   return true;
+}
+
+export async function bulkUpdateStatus(
+  userId: string,
+  ids: string[],
+  status: ApplicationStatus,
+  note?: string,
+) {
+  if (!ids.length) return { updated: 0 };
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.application.findMany({
+      where: { userId, id: { in: ids } },
+      select: { id: true, status: true },
+    });
+    const toUpdate = existing.filter((row) => row.status !== status);
+    if (!toUpdate.length) return { updated: 0 };
+
+    const now = new Date();
+    await tx.application.updateMany({
+      where: { userId, id: { in: toUpdate.map((r) => r.id) } },
+      data: { status, lastStatusChangeAt: now },
+    });
+
+    await tx.statusHistory.createMany({
+      data: toUpdate.map((row) => ({
+        applicationId: row.id,
+        oldStatus: row.status,
+        newStatus: status,
+        note: note || "Bulk status update",
+        changedAt: now,
+      })),
+    });
+
+    return { updated: toUpdate.length };
+  });
+}
+
+export async function bulkDeleteApplications(userId: string, ids: string[]) {
+  if (!ids.length) return { deleted: 0 };
+  const result = await prisma.application.deleteMany({
+    where: { userId, id: { in: ids } },
+  });
+  return { deleted: result.count };
+}
+
+export type PlatformSyncStat = {
+  platform: string;
+  count: number;
+  lastAppliedAt: string | null;
+  lastUpdatedAt: string | null;
+};
+
+export async function getPlatformSyncOverview(
+  userId: string,
+): Promise<PlatformSyncStat[]> {
+  const grouped = await prisma.application.groupBy({
+    by: ["platform"],
+    where: { userId, archived: false },
+    _count: true,
+    _max: { appliedAt: true, updatedAt: true },
+  });
+
+  return grouped.map((row) => ({
+    platform: row.platform,
+    count: row._count,
+    lastAppliedAt: row._max.appliedAt ? row._max.appliedAt.toISOString() : null,
+    lastUpdatedAt: row._max.updatedAt ? row._max.updatedAt.toISOString() : null,
+  }));
 }

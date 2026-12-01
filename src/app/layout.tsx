@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import { MobileNav, Sidebar } from "@/components/layout/sidebar";
-import { Toaster } from "@/components/ui/toaster";
+import { ThemeProvider } from "@/components/theme/theme-provider";
+import { ToastProvider } from "@/components/ui/toaster";
+import { AppShell } from "@/components/layout/app-shell";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -12,24 +13,22 @@ export const metadata: Metadata = {
     "Job application tracking & analytics. Capture applications, track progress, and see insights from your search.",
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('applytrack-theme');if(t==='dark'){document.documentElement.classList.add('dark');}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen">
-        <div className="flex min-h-screen">
-          <Sidebar />
-          <div className="flex min-w-0 flex-1 flex-col">
-            <MobileNav />
-            <main className="flex-1 overflow-x-hidden">
-              <div className="mx-auto w-full max-w-7xl px-5 py-6 lg:px-10 lg:py-8">
-                {children}
-              </div>
-            </main>
-          </div>
-        </div>
-        <Toaster />
+        <ThemeProvider>
+          <ToastProvider>
+            <AppShell>{children}</AppShell>
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -37,7 +37,10 @@ export function AutoRejectCard() {
   async function save() {
     const parsed = input.trim() === "" ? null : Number(input);
     if (parsed !== null && (!Number.isInteger(parsed) || parsed < 1 || parsed > 365)) {
-      toast("Enter a number of days between 1 and 365 (or leave empty to turn off)", "error");
+      toast(
+        "Enter a number of days between 1 and 365 (or leave empty to turn off)",
+        "error",
+      );
       return;
     }
     setBusy("save");
@@ -47,7 +50,10 @@ export function AutoRejectCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ days: parsed }),
       });
-      const data = (await res.json()) as { autoRejectDays?: number | null; error?: string };
+      const data = (await res.json()) as {
+        autoRejectDays?: number | null;
+        error?: string;
+      };
       if (!res.ok) {
         toast(data.error ?? "Could not save the rule", "error");
         return;
@@ -72,7 +78,11 @@ export function AutoRejectCard() {
     setLastApply(null);
     try {
       const res = await fetch("/api/settings/auto-reject", { method: "POST" });
-      const data = (await res.json()) as { rejected?: number; days?: number | null; error?: string };
+      const data = (await res.json()) as {
+        rejected?: number;
+        days?: number | null;
+        error?: string;
+      };
       if (!res.ok) {
         toast(data.error ?? "Could not apply the rule", "error");
         return;
@@ -98,26 +108,33 @@ export function AutoRejectCard() {
   return (
     <div className="card space-y-4 p-5 sm:p-6">
       <div>
-        <h2 className="text-base font-semibold text-slate-900">Auto-reject quiet applications</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          Applications that haven&apos;t had <em>any</em> status change for more than the number of
-          days below (since applying or the last update) are automatically marked{" "}
-          <span className="badge bg-rose-100 text-rose-700 ring-rose-200">Rejected</span> with a
-          history note. Offer stage and beyond are never auto-rejected. The rule runs when this
-          page loads, during every Glints sync — and you can apply it
-          manually anytime.
+        <h2 className="text-base font-semibold text-[#1C1C1C] dark:text-white">
+          Auto-reject quiet applications
+        </h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+          Applications that haven&apos;t had <em>any</em> status change for more
+          than the number of days below (since applying or the last update) are
+          automatically marked{" "}
+          <span className="badge bg-rose-50 text-rose-700 ring-rose-200/80 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30">
+            Rejected
+          </span>{" "}
+          with a history note. Offer stage and beyond are never auto-rejected.
+          The rule runs when this page loads, during every Glints sync — and you
+          can apply it manually anytime.
         </p>
       </div>
 
       {loaded && (
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
           Currently:{" "}
           {days ? (
-            <span className="font-semibold text-slate-700">
+            <span className="font-semibold text-[#1C1C1C] dark:text-zinc-200">
               enabled — {days} day{days === 1 ? "" : "s"}
             </span>
           ) : (
-            <span className="font-semibold text-slate-700">disabled</span>
+            <span className="font-semibold text-[#1C1C1C] dark:text-zinc-200">
+              disabled
+            </span>
           )}
         </p>
       )}
@@ -159,7 +176,9 @@ export function AutoRejectCard() {
         </div>
       </div>
 
-      {lastApply && <p className="text-xs text-slate-500">{lastApply}</p>}
+      {lastApply && (
+        <p className="text-xs text-slate-500 dark:text-zinc-400">{lastApply}</p>
+      )}
     </div>
   );
 }

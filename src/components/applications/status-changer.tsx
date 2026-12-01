@@ -49,7 +49,9 @@ export function StatusChanger({
           </option>
         ))}
       </select>
-      {pending && <span className="text-xs text-slate-400">Updating…</span>}
+      {pending && (
+        <span className="text-xs text-slate-400 dark:text-zinc-500">Updating…</span>
+      )}
     </div>
   );
 }

@@ -1,10 +1,27 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser, publicUser } from "@/lib/auth";
-import { fail } from "@/lib/api";
+import { getUserForRequest, publicUser } from "@/lib/auth";
 
-/** GET /api/auth/me — the currently logged-in user (by user id), or 401. */
-export async function GET() {
-  const user = await getCurrentUser();
-  if (!user) return fail("Not logged in.", 401);
-  return NextResponse.json({ user: publicUser(user) });
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-ApplyTrack-Session",
+};
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
+}
+
+/** GET /api/auth/me — the currently logged-in user (cookie or X-ApplyTrack-Session), or 401. */
+export async function GET(request: Request) {
+  const user = await getUserForRequest(request);
+  if (!user) {
+    return NextResponse.json(
+      { error: "Not logged in." },
+      { status: 401, headers: CORS_HEADERS },
+    );
+  }
+  return NextResponse.json(
+    { user: publicUser(user) },
+    { status: 200, headers: CORS_HEADERS },
+  );
 }

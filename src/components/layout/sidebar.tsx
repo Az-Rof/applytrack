@@ -10,118 +10,232 @@ import {
   Lightbulb,
   LogOut,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const NAV = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard, exact: true },
-  { href: "/applications", label: "Applications", icon: BriefcaseBusiness },
-  { href: "/sync", label: "Sync", icon: RefreshCw },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/insights", label: "Insights", icon: Lightbulb },
-  { href: "/reminders", label: "Reminders", icon: Bell },
+export type NavUser = {
+  id: string;
+  email: string;
+  name: string | null;
+} | null;
+
+const NAV_GROUPS = [
+  {
+    label: "Overview",
+    items: [
+      { href: "/", label: "Dashboard", icon: LayoutDashboard, exact: true },
+      { href: "/analytics", label: "Analytics", icon: BarChart3 },
+      { href: "/insights", label: "Insights", icon: Lightbulb },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { href: "/applications", label: "Applications", icon: BriefcaseBusiness },
+      { href: "/reminders", label: "Reminders", icon: Bell },
+      { href: "/sync", label: "Sync Hub", icon: RefreshCw },
+    ],
+  },
 ];
 
-export function Sidebar() {
+function userInitials(user: NavUser): string {
+  if (!user) return "AT";
+  const source = user.name?.trim() || user.email;
+  const parts = source.split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return source.slice(0, 2).toUpperCase();
+}
+
+export function SidebarContent({
+  collapsed = false,
+  user,
+  pendingReminders = 0,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  user?: NavUser;
+  pendingReminders?: number;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "DELETE" }).catch(() => undefined);
+    onNavigate?.();
     router.push("/login");
     router.refresh();
   }
 
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-ink-900 px-4 py-6 text-slate-300 md:flex">
-      <Link href="/" className="mb-10 flex items-center gap-2.5 px-2">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-violet-500 text-sm font-bold text-white shadow-lg shadow-brand-500/30">
+    <div className="flex h-full flex-col">
+      {/* Brand */}
+      <Link
+        href="/"
+        onClick={onNavigate}
+        className={cn(
+          "mb-6 flex items-center gap-2.5 px-2 pt-1",
+          collapsed && "justify-center px-0",
+        )}
+      >
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#1C1C1C] text-xs font-bold text-white dark:bg-indigo-500">
           AT
         </span>
-        <span className="text-base font-bold tracking-tight text-white">
-          ApplyTrack
-        </span>
+        {!collapsed && (
+          <span className="text-[15px] font-bold tracking-tight text-[#1C1C1C] dark:text-white">
+            ApplyTrack
+          </span>
+        )}
       </Link>
 
-      <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-widest text-slate-500">
-        Menu
-      </p>
-      <nav className="flex flex-1 flex-col gap-1">
-        {NAV.map((item) => {
-          const active = item.exact
-            ? pathname === item.href
-            : pathname.startsWith(item.href);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",
-                active
-                  ? "bg-white/10 text-white shadow-inner"
-                  : "text-slate-400 hover:bg-white/5 hover:text-white",
-              )}
-            >
-              <Icon className="h-[18px] w-[18px]" />
-              {item.label}
-            </Link>
-          );
-        })}
+      {/* Navigation groups */}
+      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            {!collapsed && (
+              <p className="mb-1.5 px-2.5 text-[11px] font-medium text-slate-400 dark:text-zinc-500">
+                {group.label}
+              </p>
+            )}
+            <div className="flex flex-col gap-0.5">
+              {group.items.map((item) => {
+                const active = item.exact
+                  ? pathname === item.href
+                  : pathname.startsWith(item.href);
+                const Icon = item.icon;
+                const showBadge = item.href === "/reminders" && pendingReminders > 0;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={onNavigate}
+                    title={collapsed ? item.label : undefined}
+                    className={cn(
+                      "group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium transition",
+                      collapsed && "justify-center px-2",
+                      active
+                        ? "bg-slate-100 text-[#1C1C1C] dark:bg-white/10 dark:text-white"
+                        : "text-slate-600 hover:bg-slate-100/70 hover:text-[#1C1C1C] dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100",
+                    )}
+                  >
+                    {active && !collapsed && (
+                      <span className="absolute left-0 top-1/2 h-4 w-1 -translate-y-1/2 rounded-r-full bg-[#1C1C1C] dark:bg-indigo-400" />
+                    )}
+                    <Icon className="h-[17px] w-[17px] shrink-0" />
+                    {!collapsed && (
+                      <span className="flex-1 truncate">{item.label}</span>
+                    )}
+                    {showBadge && !collapsed && (
+                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                        {pendingReminders}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
-      <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 text-xs leading-relaxed text-slate-400">
-        <p className="font-semibold text-white">Chrome Extension</p>
-        <p className="mt-1">
-          Load the <code className="rounded bg-white/10 px-1 text-slate-200">extension/</code>{" "}
-          folder in <code className="rounded bg-white/10 px-1 text-slate-200">chrome://extensions</code>{" "}
-          to auto-capture applications.
-        </p>
+      {/* Bottom user card & logout */}
+      <div className="mt-4 border-t border-slate-200/70 pt-3 dark:border-white/10">
+        {user && !collapsed && (
+          <div className="mb-2 flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[11px] font-bold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+              {userInitials(user)}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-[#1C1C1C] dark:text-zinc-100">
+                {user.name || user.email.split("@")[0]}
+              </p>
+              <p className="truncate text-[11px] text-slate-400 dark:text-zinc-500">
+                {user.email}
+              </p>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => void logout()}
+          title={collapsed ? "Log out" : undefined}
+          className={cn(
+            "flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-[#1C1C1C] dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-100",
+            collapsed && "justify-center px-2",
+          )}
+        >
+          <LogOut className="h-[17px] w-[17px] shrink-0" />
+          {!collapsed && <span>Log out</span>}
+        </button>
       </div>
+    </div>
+  );
+}
 
-      <button
-        type="button"
-        onClick={() => void logout()}
-        className="mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
-      >
-        <LogOut className="h-[18px] w-[18px]" />
-        Log out
-      </button>
+export function Sidebar({
+  collapsed,
+  user,
+  pendingReminders,
+}: {
+  collapsed: boolean;
+  user: NavUser;
+  pendingReminders: number;
+}) {
+  return (
+    <aside
+      className={cn(
+        "sticky top-0 hidden h-screen shrink-0 flex-col border-r border-slate-200/80 bg-white px-3 py-4 transition-[width] duration-200 md:flex dark:border-white/10 dark:bg-[#111216]",
+        collapsed ? "w-[72px]" : "w-60",
+      )}
+    >
+      <SidebarContent
+        collapsed={collapsed}
+        user={user}
+        pendingReminders={pendingReminders}
+      />
     </aside>
   );
 }
 
-export function MobileNav() {
-  const pathname = usePathname();
+export function MobileSidebarDrawer({
+  open,
+  onClose,
+  user,
+  pendingReminders,
+}: {
+  open: boolean;
+  onClose: () => void;
+  user: NavUser;
+  pendingReminders: number;
+}) {
+  if (!open) return null;
   return (
-    <div className="md:hidden">
-      <div className="flex items-center gap-2.5 bg-ink-900 px-4 py-3">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-violet-500 text-xs font-bold text-white">
-          AT
-        </span>
-        <span className="text-sm font-bold tracking-tight text-white">
-          ApplyTrack
-        </span>
+    <div
+      className="fixed inset-0 z-50 flex md:hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Navigation menu"
+    >
+      <div
+        className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+        onClick={onClose}
+      />
+      <div className="relative z-10 flex h-full w-64 flex-col border-r border-slate-200 bg-white px-3 py-4 shadow-xl dark:border-white/10 dark:bg-[#111216]">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-3 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-zinc-400 dark:hover:bg-white/5"
+          aria-label="Close menu"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        <SidebarContent
+          user={user}
+          pendingReminders={pendingReminders}
+          onNavigate={onClose}
+        />
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2">
-        {NAV.map((item) => {
-          const active = item.exact
-            ? pathname === item.href
-            : pathname.startsWith(item.href);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium",
-                active ? "bg-brand-50 text-brand-700" : "text-slate-600",
-              )}
-            >
-              {item.label}
-            </Link>
-          );
-        })}
-      </nav>
     </div>
   );
 }

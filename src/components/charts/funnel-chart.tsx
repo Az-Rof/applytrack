@@ -12,29 +12,64 @@ import {
 } from "recharts";
 import type { FunnelStage } from "@/lib/services/analytics";
 import { statusChartColor } from "@/lib/status";
+import { useTheme } from "@/components/theme/theme-provider";
 
 export function FunnelChart({ data }: { data: FunnelStage[] }) {
-  const chartData = data.map((d) => ({ stage: d.stage, label: d.label, count: d.count }));
+  const { theme } = useTheme();
+  const isDark = theme === "dark";
+
+  const chartData = data.map((d) => ({
+    stage: d.stage,
+    label: d.label,
+    count: d.count,
+    pct: Math.round(d.rate * 100),
+  }));
+
+  const gridColor = isDark ? "rgba(255,255,255,0.06)" : "#EEF2F6";
+  const tickColor = isDark ? "#A1A1AA" : "#64748B";
+  const trackFill = isDark ? "rgba(255,255,255,0.06)" : "#F1F5F9";
+  const tooltipStyle = {
+    borderRadius: 12,
+    border: isDark ? "1px solid rgba(255,255,255,0.1)" : "1px solid #E2E8F0",
+    backgroundColor: isDark ? "#1C1E24" : "#FFFFFF",
+    color: isDark ? "#F4F4F5" : "#1C1C1C",
+    fontSize: 12,
+  };
 
   return (
     <div className="h-72 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={chartData} layout="vertical" margin={{ left: 4, right: 18 }}>
-          <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eef2f6" />
-          <XAxis type="number" allowDecimals={false} tickLine={false} axisLine={false} fontSize={12} />
+        <BarChart data={chartData} layout="vertical" margin={{ left: 4, right: 20 }}>
+          <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={gridColor} />
+          <XAxis
+            type="number"
+            allowDecimals={false}
+            tickLine={false}
+            axisLine={false}
+            tick={{ fill: tickColor, fontSize: 11 }}
+          />
           <YAxis
             type="category"
             dataKey="label"
             tickLine={false}
             axisLine={false}
-            fontSize={12}
-            width={104}
+            tick={{ fill: tickColor, fontSize: 12 }}
+            width={108}
           />
           <Tooltip
-            formatter={(value) => [`${value}`, "Reached"]}
-            contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 12 }}
+            cursor={{ fill: isDark ? "rgba(255,255,255,0.03)" : "rgba(15,23,42,0.03)" }}
+            formatter={(value, _name, item) => [
+              `${value} (${item?.payload?.pct ?? 0}%)`,
+              "Reached stage",
+            ]}
+            contentStyle={tooltipStyle}
           />
-          <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={22}>
+          <Bar
+            dataKey="count"
+            background={{ fill: trackFill, radius: 999 }}
+            radius={[999, 999, 999, 999]}
+            barSize={16}
+          >
             {chartData.map((d, i) => (
               <Cell key={d.stage} fill={statusChartColor(d.stage, i)} />
             ))}

@@ -15,7 +15,7 @@ export function useToast() {
   return useContext(ToastContext);
 }
 
-export function Toaster() {
+export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
 
   const toast = useCallback((message: string, type: Toast["type"] = "success") => {
@@ -28,24 +28,28 @@ export function Toaster() {
 
   return (
     <ToastContext.Provider value={{ toast }}>
+      {children}
       <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-[calc(100%-2.5rem)] max-w-sm flex-col gap-2">
         {items.map((t) => (
           <div
             key={t.id}
             className={cn(
-              "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-white p-3.5 text-sm shadow-lg",
-              t.type === "success" ? "border-emerald-200" : "border-rose-200",
+              "pointer-events-auto flex items-start gap-2.5 rounded-xl border bg-white p-3.5 text-sm shadow-lg dark:bg-[#1C1E24]",
+              t.type === "success"
+                ? "border-emerald-200 dark:border-emerald-500/30"
+                : "border-rose-200 dark:border-rose-500/30",
             )}
           >
             {t.type === "success" ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : (
-              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
             )}
-            <p className="flex-1 text-slate-700">{t.message}</p>
+            <p className="flex-1 text-slate-700 dark:text-zinc-200">{t.message}</p>
             <button
+              type="button"
               onClick={() => setItems((prev) => prev.filter((x) => x.id !== t.id))}
-              className="text-slate-400 hover:text-slate-600"
+              className="text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
               aria-label="Dismiss"
             >
               <X className="h-4 w-4" />
@@ -56,3 +60,5 @@ export function Toaster() {
     </ToastContext.Provider>
   );
 }
+
+export const Toaster = ToastProvider;
