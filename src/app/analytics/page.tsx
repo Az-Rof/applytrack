@@ -1,7 +1,6 @@
 import { requireUser } from "@/lib/auth";
 import {
   getApplicationsPerMonth,
-  getConversionFunnel,
   getMetrics,
   getPlatformPerformance,
   getStatusDistribution,
@@ -9,7 +8,7 @@ import {
 import { PageHeader, StatCard } from "@/components/ui/primitives";
 import { ApplicationsChart } from "@/components/charts/applications-chart";
 import { PlatformChart } from "@/components/charts/platform-chart";
-import { FunnelChart } from "@/components/charts/funnel-chart";
+import { PipelineChart } from "@/components/charts/pipeline-chart";
 import { StatusPie } from "@/components/charts/status-pie";
 import { toPercent } from "@/lib/utils";
 
@@ -18,11 +17,10 @@ export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
   const user = await requireUser();
 
-  const [metrics, monthly, platforms, funnel, distribution] = await Promise.all([
+  const [metrics, monthly, platforms, distribution] = await Promise.all([
     getMetrics(user.id),
     getApplicationsPerMonth(user.id, 12),
     getPlatformPerformance(user.id),
-    getConversionFunnel(user.id),
     getStatusDistribution(user.id),
   ]);
 
@@ -30,7 +28,7 @@ export default async function AnalyticsPage() {
     <div>
       <PageHeader
         title="Analytics"
-        description="Conversion funnels, platform effectiveness and trends."
+        description="Application status, platform performance and trends."
       />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -62,11 +60,11 @@ export default async function AnalyticsPage() {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <section className="card p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Conversion funnel</h2>
+          <h2 className="text-sm font-semibold text-slate-900">Current pipeline</h2>
           <p className="mb-4 text-xs text-slate-500">
-            Applications that reached each stage
+            Applications currently at each stage
           </p>
-          <FunnelChart data={funnel} />
+          <PipelineChart data={distribution} />
         </section>
 
         <section className="card p-5">

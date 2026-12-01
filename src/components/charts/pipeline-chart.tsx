@@ -10,11 +10,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { FunnelStage } from "@/lib/services/analytics";
-import { statusChartColor } from "@/lib/status";
+import { STATUS_LABEL, STATUS_PIPELINE, statusChartColor, type ApplicationStatus } from "@/lib/status";
 
-export function FunnelChart({ data }: { data: FunnelStage[] }) {
-  const chartData = data.map((d) => ({ stage: d.stage, label: d.label, count: d.count }));
+export function PipelineChart({ data }: { data: { status: ApplicationStatus; count: number }[] }) {
+  const counts = new Map(data.map(({ status, count }) => [status, count]));
+  const chartData = STATUS_PIPELINE.map((stage) => ({
+    stage,
+    label: STATUS_LABEL[stage],
+    count: counts.get(stage) ?? 0,
+  }));
 
   return (
     <div className="h-72 w-full">
@@ -31,7 +35,7 @@ export function FunnelChart({ data }: { data: FunnelStage[] }) {
             width={104}
           />
           <Tooltip
-            formatter={(value) => [`${value}`, "Reached"]}
+            formatter={(value) => [`${value}`, "Applications"]}
             contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 12 }}
           />
           <Bar dataKey="count" radius={[0, 6, 6, 0]} barSize={22}>
