@@ -13,7 +13,12 @@ export type ApplicationStatus =
   | "OFFER"
   | "ACCEPTED"
   | "REJECTED"
-  | "WITHDRAWN";
+  | "WITHDRAWN"
+  | "NO_INFO";
+
+export const AUTO_STATUS_TARGETS = ["NO_INFO", "REJECTED", "WITHDRAWN"] as const;
+export type AutoStatusTarget = (typeof AUTO_STATUS_TARGETS)[number];
+export const DEFAULT_AUTO_STATUS: AutoStatusTarget = "NO_INFO";
 
 /** Linear happy-path progression used for funnels & next-step suggestions. */
 export const STATUS_PIPELINE: ApplicationStatus[] = [
@@ -43,6 +48,7 @@ export const STATUS_LABEL: Record<ApplicationStatus, string> = {
   ACCEPTED: "Accepted",
   REJECTED: "Rejected",
   WITHDRAWN: "Withdrawn",
+  NO_INFO: "No info",
 };
 
 /** Tailwind classes for status badges. */
@@ -57,6 +63,7 @@ export const STATUS_STYLE: Record<ApplicationStatus, string> = {
   ACCEPTED: "bg-green-100 text-green-800 ring-green-200",
   REJECTED: "bg-rose-100 text-rose-700 ring-rose-200",
   WITHDRAWN: "bg-amber-100 text-amber-700 ring-amber-200",
+  NO_INFO: "bg-zinc-100 text-zinc-700 ring-zinc-200",
 };
 
 /** Chart hex colors mirroring STATUS_STYLE — stable per status, position-independent. */
@@ -71,6 +78,7 @@ const STATUS_CHART_COLORS: Record<ApplicationStatus, string> = {
   ACCEPTED: "#059669", // green
   REJECTED: "#f43f5e", // rose red — matches the Rejected badge
   WITHDRAWN: "#f59e0b", // amber
+  NO_INFO: "#71717a",
 };
 
 /** Palette fallback for unknown/unmapped statuses. */

@@ -25,6 +25,7 @@
       return [{
         applicationRequestId: node.applicationRequestId,
         isExternal: false,
+        isActive: typeof node.isActive === "boolean" ? node.isActive : undefined,
         appliedAt: { dateTimeUtc: node.appliedAt?.dateTimeUtc },
         events: Array.isArray(node.events) ? node.events.map((event) => ({
           status: event?.status,

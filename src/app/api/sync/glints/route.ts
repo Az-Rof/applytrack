@@ -9,7 +9,7 @@ import {
   syncApplications as syncRows,
   summarizeCandidates,
 } from "@/lib/services/sync";
-import { applyAutoReject } from "@/lib/services/auto-reject";
+import { applyAutoStatusRule } from "@/lib/services/auto-reject";
 
 /**
  * POST /api/sync/glints  { payloads: { list, details, companies } }
@@ -75,7 +75,7 @@ export async function POST(request: Request) {
     }
 
     const summary = await syncRows(user.id, pulled.candidates);
-    await applyAutoReject(user.id);
+    await applyAutoStatusRule(user.id);
 
     return NextResponse.json({
       summary,

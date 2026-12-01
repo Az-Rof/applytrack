@@ -5,16 +5,16 @@ import {
   resolveReminder,
 } from "@/lib/services/reminders";
 import { fail, handleError, ok } from "@/lib/api";
-import { applyAutoReject } from "@/lib/services/auto-reject";
+import { applyAutoStatusRule } from "@/lib/services/auto-reject";
 
 export async function GET() {
   try {
     const user = await getCurrentUser();
     if (!user) return fail("Not authenticated — open /login", 401);
     // Opportunistic scan: create reminders for stale applications on page
-    // load, and let the user's auto-reject rule flip long-silenced rows.
+    // load and apply the user's inactivity rule.
     await generateFollowUpReminders(user.id);
-    await applyAutoReject(user.id);
+    await applyAutoStatusRule(user.id);
     const reminders = await listReminders(user.id);
     return ok({ reminders });
   } catch (err) {

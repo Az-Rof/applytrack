@@ -25,9 +25,10 @@ model User {
   emailVerifiedAt DateTime?
   /// Existing accounts retain access. Registration opts new accounts in.
   emailVerificationRequired Boolean @default(false)
-  /// Auto-reject rule: in-progress applications with no status change for
-  /// more than this many days are automatically marked REJECTED (null = off).
+  /// Inactivity rule threshold in days (null = off).
   autoRejectDays Int?
+  /// Status assigned when an application meets the inactivity rule.
+  autoStatusTarget ApplicationStatus @default(NO_INFO)
   createdAt    DateTime      @default(now())
   applications Application[]
   sessions     Session[]
@@ -77,6 +78,7 @@ enum ApplicationStatus {
   ACCEPTED
   REJECTED
   WITHDRAWN
+  NO_INFO
 }
 
 /// Where the application was submitted from.

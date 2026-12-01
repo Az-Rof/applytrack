@@ -41,7 +41,7 @@ export async function getMetrics(userId: string): Promise<DashboardMetrics> {
   const tests = apps.filter((a) => a.status === "TECHNICAL_TEST").length;
   const offers = apps.filter((a) => OFFER_STAGE_STATUSES.includes(a.status)).length;
   const rejections = apps.filter((a) => a.status === "REJECTED").length;
-  const responded = submittedApps.filter((a) => a.status !== "APPLIED").length;
+  const responded = submittedApps.filter((a) => a.status !== "APPLIED" && a.status !== "NO_INFO").length;
 
   return {
     totalApplications: total,

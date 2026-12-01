@@ -14,7 +14,7 @@ import { STATUS_LABEL, STATUS_PIPELINE, statusChartColor, type ApplicationStatus
 
 export function PipelineChart({ data }: { data: { status: ApplicationStatus; count: number }[] }) {
   const counts = new Map(data.map(({ status, count }) => [status, count]));
-  const chartData = STATUS_PIPELINE.map((stage) => ({
+  const chartData = [...STATUS_PIPELINE, "NO_INFO" as const].map((stage) => ({
     stage,
     label: STATUS_LABEL[stage],
     count: counts.get(stage) ?? 0,

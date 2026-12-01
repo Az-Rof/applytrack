@@ -47,7 +47,7 @@ export default async function AnalyticsPage() {
         <StatCard
           label="Response rate"
           value={toPercent(metrics.responseRate)}
-          hint="Advanced past Applied"
+          hint="Applications with a response"
           accent="text-sky-600"
         />
         <StatCard

@@ -9,6 +9,7 @@ const dateTime = z.object({ dateTimeUtc: z.iso.datetime({ offset: true }).nullis
 const jobStreetSyncSchema = z.object({
   jobs: z.array(z.object({
     isExternal: z.boolean(),
+    isActive: z.boolean().nullish(),
     applicationRequestId: z.string().max(200).nullish(),
     appliedAt: dateTime,
     events: z.array(z.object({

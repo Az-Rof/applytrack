@@ -8,7 +8,7 @@ import {
   type PlatformApplicationCandidate,
   type PlatformStatusEvent,
 } from "@/lib/import/platform";
-import { AUTO_REJECT_NOTE_PREFIX } from "@/lib/services/auto-reject";
+import { isAutomaticStatusNote } from "@/lib/services/auto-reject";
 import { linkedInJobId } from "@/lib/import/linkedin";
 
 export type SyncConflict = {
@@ -234,6 +234,7 @@ async function updateExistingApplication(
   const jobFlag = candidate.jobFlag ?? null;
   if (
     candidate.platform !== "LinkedIn" &&
+    (candidate.platform !== "JobStreet" || candidate.jobClosed !== undefined) &&
     (existing.jobClosed !== jobClosed ||
       existing.jobClosedAt?.getTime() !== jobClosedAt?.getTime() ||
       existing.jobFlag !== jobFlag)
@@ -306,15 +307,12 @@ async function updateExistingApplication(
     };
   }
 
-  // An auto-rejected row stays Rejected unless the platform itself recorded a
-  // *newer* event after the auto-rejection (real progress beats the rule).
-  // Otherwise the next sync would resurrect it and ping-pong forever.
+  // Only a newer platform event can replace the result of the automatic rule.
   const latestHistory = existing.statusHistory[0];
-  const autoRejected =
-    existing.status === "REJECTED" &&
-    Boolean(latestHistory?.note?.startsWith(AUTO_REJECT_NOTE_PREFIX)) &&
-    last.at <= (latestHistory?.changedAt ?? new Date(0));
-  if (autoRejected && statusDiffers) {
+  const automaticStatusIsNewer = latestHistory &&
+    isAutomaticStatusNote(latestHistory.note) &&
+    last.at <= latestHistory.changedAt;
+  if (automaticStatusIsNewer) {
     if (changed) {
       await prisma.application.update({ where: { id: existing.id }, data });
     }

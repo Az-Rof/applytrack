@@ -252,13 +252,12 @@ and a closed posting has two distinct flavors:
 The application's own status (e.g. HR Screening) is kept untouched, exactly
 like Glints shows the chips next to the progress.
 
-**Auto-reject**: users can set a "days without status change" threshold
-(settings card on `/reminders`, stored per user). Once an in-progress
-application has been quiet longer than the threshold, it is automatically
-marked Rejected (with a history note). Runs when the reminders page loads,
-during every Glints sync, and can be triggered manually
-from the card. A sync never overrides an auto-rejected row unless the platform
-itself recorded a newer event after the auto-rejection.
+**Automatic status**: set a days-without-change threshold and choose No info
+(default), Rejected, or Withdrawn on `/reminders`. The rule records each change
+in the application's history. It runs when Reminders opens, during Glints
+sync, and when you press **Apply now**. A newer platform event can replace the
+result of the rule. Apply the schema update with `npm run db:push` on existing
+installations.
 
 Sync is idempotent: existing rows are matched by the Glints application/job ID
 (`Application.externalId`, with a URL-fragment fallback for rows captured by

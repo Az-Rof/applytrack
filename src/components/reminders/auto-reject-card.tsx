@@ -1,67 +1,62 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/toaster";
+import { AUTO_STATUS_TARGETS, DEFAULT_AUTO_STATUS, STATUS_LABEL, type AutoStatusTarget } from "@/lib/status";
 
-/**
- * Menu for the per-user auto-reject rule: "no status change for N days
- * → automatically Rejected". Saved on the server, applied on reminders page
- * loads and during every Glints sync — plus a manual
- * "Apply now" button here.
- */
+type Rule = { autoRejectDays: number | null; target: AutoStatusTarget };
+
 export function AutoRejectCard() {
   const router = useRouter();
   const { toast } = useToast();
-  const [days, setDays] = useState<number | null>(null);
+  const [rule, setRule] = useState<Rule | null>(null);
   const [input, setInput] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [target, setTarget] = useState<AutoStatusTarget>(DEFAULT_AUTO_STATUS);
+  const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState<"save" | "apply" | null>(null);
   const [lastApply, setLastApply] = useState<string | null>(null);
+  const changed = rule && (input !== (rule.autoRejectDays?.toString() ?? "") || target !== rule.target);
 
   useEffect(() => {
-    (async () => {
+    async function load() {
       try {
         const res = await fetch("/api/settings/auto-reject");
-        if (res.ok) {
-          const data = (await res.json()) as { autoRejectDays: number | null };
-          setDays(data.autoRejectDays);
-          if (data.autoRejectDays) setInput(String(data.autoRejectDays));
-        }
-      } finally {
-        setLoaded(true);
+        if (!res.ok) throw new Error("Rule unavailable");
+        const data = (await res.json()) as Rule;
+        setRule(data);
+        setTarget(data.target);
+        setInput(data.autoRejectDays?.toString() ?? "");
+      } catch {
+        setLoadError(true);
       }
-    })();
+    }
+    void load();
   }, []);
 
   async function save() {
-    const parsed = input.trim() === "" ? null : Number(input);
-    if (parsed !== null && (!Number.isInteger(parsed) || parsed < 1 || parsed > 365)) {
-      toast("Enter a number of days between 1 and 365 (or leave empty to turn off)", "error");
+    const days = input.trim() === "" ? null : Number(input);
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 365)) {
+      toast("Enter 1 to 365 days, or leave the field blank to turn off the rule.", "error");
       return;
     }
     setBusy("save");
+    setLastApply(null);
     try {
       const res = await fetch("/api/settings/auto-reject", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ days: parsed }),
+        body: JSON.stringify({ days, target }),
       });
-      const data = (await res.json()) as { autoRejectDays?: number | null; error?: string };
-      if (!res.ok) {
-        toast(data.error ?? "Could not save the rule", "error");
-        return;
-      }
-      setDays(data.autoRejectDays ?? null);
-      toast(
-        data.autoRejectDays
-          ? `Auto-reject enabled: ${data.autoRejectDays} day${data.autoRejectDays === 1 ? "" : "s"} without status change`
-          : "Auto-reject disabled",
-        "success",
-      );
+      if (!res.ok) throw new Error("Could not save the rule.");
+      const data = (await res.json()) as Rule;
+      setRule(data);
+      setInput(data.autoRejectDays?.toString() ?? "");
+      setTarget(data.target);
+      toast(days ? "Automatic status rule saved." : "Automatic status rule turned off.", "success");
       router.refresh();
     } catch {
-      toast("Network error — is the server running?", "error");
+      toast("Could not save the rule.", "error");
     } finally {
       setBusy(null);
     }
@@ -72,24 +67,16 @@ export function AutoRejectCard() {
     setLastApply(null);
     try {
       const res = await fetch("/api/settings/auto-reject", { method: "POST" });
-      const data = (await res.json()) as { rejected?: number; days?: number | null; error?: string };
-      if (!res.ok) {
-        toast(data.error ?? "Could not apply the rule", "error");
-        return;
-      }
-      if (!data.days) {
-        toast("Enable the rule first (set a number of days)", "error");
-        return;
-      }
-      setLastApply(
-        data.rejected
-          ? `${data.rejected} application${data.rejected === 1 ? "" : "s"} marked Rejected`
-          : "Nothing to auto-reject right now",
-      );
-      toast(`${data.rejected} auto-rejected`, "success");
+      if (!res.ok) throw new Error("Could not apply the rule.");
+      const data = (await res.json()) as { updated: number; target: AutoStatusTarget };
+      const result = data.updated
+        ? `${data.updated} application${data.updated === 1 ? "" : "s"} marked ${STATUS_LABEL[data.target]}.`
+        : "No applications met the rule.";
+      setLastApply(result);
+      toast(result, "success");
       router.refresh();
     } catch {
-      toast("Network error — is the server running?", "error");
+      toast("Could not apply the rule.", "error");
     } finally {
       setBusy(null);
     }
@@ -98,35 +85,23 @@ export function AutoRejectCard() {
   return (
     <div className="card space-y-4 p-5 sm:p-6">
       <div>
-        <h2 className="text-base font-semibold text-slate-900">Auto-reject quiet applications</h2>
+        <h2 className="text-base font-semibold text-slate-900">Automatic status for quiet applications</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Applications that haven&apos;t had <em>any</em> status change for more than the number of
-          days below (since applying or the last update) are automatically marked{" "}
-          <span className="badge bg-rose-100 text-rose-700 ring-rose-200">Rejected</span> with a
-          history note. Offer stage and beyond are never auto-rejected. The rule runs when this
-          page loads, during every Glints sync — and you can apply it
-          manually anytime.
+          Set a status for applications that have had no updates for the number of days below.
+          The rule applies to applications from Applied through User Interview.
+          It runs when Reminders opens or Glints syncs. Each change is recorded in the application history.
         </p>
       </div>
-
-      {loaded && (
-        <p className="text-xs text-slate-500">
-          Currently:{" "}
-          {days ? (
-            <span className="font-semibold text-slate-700">
-              enabled — {days} day{days === 1 ? "" : "s"}
-            </span>
-          ) : (
-            <span className="font-semibold text-slate-700">disabled</span>
-          )}
-        </p>
-      )}
-
+      <p className="text-xs text-slate-500">
+        {loadError ? "Could not load the saved rule. Refresh this page to try again."
+          : !rule ? "Loading rule..."
+          : rule.autoRejectDays
+            ? `Current rule: ${STATUS_LABEL[rule.target]} after ${rule.autoRejectDays} days without a change.`
+            : "Rule off. Enter a number of days to enable it."}
+      </p>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-40">
-          <label className="label" htmlFor="autoRejectDays">
-            Days without change
-          </label>
+          <label className="label" htmlFor="autoRejectDays">Days without change</label>
           <input
             id="autoRejectDays"
             type="number"
@@ -136,30 +111,40 @@ export function AutoRejectCard() {
             className="input"
             placeholder="e.g. 30"
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(event) => setInput(event.target.value)}
+            disabled={!rule || busy !== null}
           />
         </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={busy !== null}
-            onClick={() => void save()}
+        <div className="w-40">
+          <label className="label" htmlFor="autoStatusTarget">Change status to</label>
+          <select
+            id="autoStatusTarget"
+            className="input"
+            value={target}
+            onChange={(event) => setTarget(event.target.value as AutoStatusTarget)}
+            disabled={!rule || busy !== null}
           >
-            {busy === "save" ? "Saving…" : "Save rule"}
+            {AUTO_STATUS_TARGETS.map((status) => (
+              <option key={status} value={status}>{STATUS_LABEL[status]}</option>
+            ))}
+          </select>
+        </div>
+        <div className="flex gap-2">
+          <button type="button" className="btn-primary" disabled={!rule || busy !== null} onClick={() => void save()}>
+            {busy === "save" ? "Saving..." : "Save rule"}
           </button>
           <button
             type="button"
             className="btn-secondary"
-            disabled={busy !== null}
+            disabled={busy !== null || !rule?.autoRejectDays || Boolean(changed)}
             onClick={() => void applyNow()}
           >
-            {busy === "apply" ? "Applying…" : "Apply now"}
+            {busy === "apply" ? "Applying..." : "Apply now"}
           </button>
         </div>
       </div>
-
-      {lastApply && <p className="text-xs text-slate-500">{lastApply}</p>}
+      {changed && <p className="text-xs text-slate-500">Save your changes before applying the rule.</p>}
+      {lastApply && <p className="text-xs text-slate-500" role="status">{lastApply}</p>}
     </div>
   );
 }

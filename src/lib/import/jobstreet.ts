@@ -126,7 +126,7 @@ export function normalizeAppliedJobNode(
     salary: cleanText(node.job?.salary?.label),
     jobUrl: jobStreetJobUrl(jobId),
     timeline: events.length ? events : undefined,
-    // JobStreet exposes no posting-closed/moderation signals in this query.
+    jobClosed: typeof node.isActive === "boolean" ? !node.isActive : undefined,
   };
 }
 
@@ -166,8 +166,12 @@ function mergeAppliedJob(
 ): PlatformApplicationCandidate {
   const prevLast = prev.timeline?.[prev.timeline.length - 1];
   const nextLast = next.timeline?.[next.timeline.length - 1];
-  if (!nextLast || (prevLast && prevLast.at >= nextLast.at)) return prev;
-  return { ...next, appliedAt: prev.appliedAt < next.appliedAt ? prev.appliedAt : next.appliedAt };
+  const withLatestTimeline = !nextLast || (prevLast && prevLast.at >= nextLast.at) ? prev : next;
+  return {
+    ...withLatestTimeline,
+    appliedAt: prev.appliedAt < next.appliedAt ? prev.appliedAt : next.appliedAt,
+    jobClosed: next.jobClosed ?? prev.jobClosed,
+  };
 }
 
 function decodeEntry(entry: HarEntry): unknown | undefined {
