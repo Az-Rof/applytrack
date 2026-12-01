@@ -372,7 +372,7 @@ if (capturePlatform === "LinkedIn") {
     }
     linkedinSuccessWasVisible = visible;
   }, 500);
-} else if (capturePlatform !== "JobStreet") {
+} else if (capturePlatform !== "JobStreet" && capturePlatform !== "Indeed") {
   document.addEventListener(
     "click",
     (event) => {
@@ -425,11 +425,66 @@ if (capturePlatform === "LinkedIn") {
   }, 2000);
 }
 
+/* ---------------------------- Indeed Smart Apply -------------------------- */
+const INDEED_SMART_APPLY_PATH = /^\/beta\/indeedapply\/applybyapplyablejobid\/?$/i;
+const INDEED_SUBMITTED_RE =
+  /^(?:your application has been submitted|your application was submitted to .+|lamaran (?:anda |kamu )?(?:(?:telah|sudah|berhasil) )?(?:dikirim|terkirim))[.!]?$/i;
+
+function indeedApplicationSnapshot() {
+  // Smart Apply opens a separate document. Its initial data carries the
+  // posting identity even when the form and confirmation replace the UI.
+  for (const script of document.scripts) {
+    const initialData = script.textContent.match(/^\s*window\._initialData\s*=\s*(\{[^\r\n]*\});\s*$/m)?.[1];
+    if (!initialData) continue;
+    try {
+      const job = JSON.parse(initialData).jobInfo;
+      if (!/^[0-9a-f]{16}$/i.test(job?.jk ?? "") ||
+        typeof job.jobTitle !== "string" || typeof job.jobCompany !== "string") continue;
+      const jobTitle = job.jobTitle.trim().slice(0, 200);
+      const companyName = job.jobCompany.trim().slice(0, 200);
+      if (!jobTitle || !companyName) continue;
+      return {
+        platform: "Indeed",
+        jobTitle,
+        companyName,
+        location: typeof job.jobLocation === "string" ? job.jobLocation.trim().slice(0, 200) : "",
+        jobUrl: `https://www.indeed.com/viewjob?jk=${job.jk.toLowerCase()}`,
+      };
+    } catch {
+      // Ignore unrecognized page data.
+    }
+  }
+  return null;
+}
+
+function watchIndeedApplication() {
+  const snapshot = indeedApplicationSnapshot();
+  if (!snapshot) return;
+
+  function checkConfirmation() {
+    const messages = document.querySelectorAll("h1, h2, h3, [role='heading'], [role='status'], [role='alert']");
+    const confirmed = [...messages].some((element) => element.getClientRects().length &&
+      INDEED_SUBMITTED_RE.test((element.innerText ?? "").trim().replace(/\s+/g, " ")));
+    if (!confirmed) return;
+    observer.disconnect();
+    void sendCapture({ ...snapshot, appliedAt: new Date().toISOString() }, "indeed-application-confirmed");
+  }
+
+  const observer = new MutationObserver(checkConfirmation);
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden", "style"] });
+  checkConfirmation();
+}
+
+const isIndeedSmartApply = location.hostname === "smartapply.indeed.com" &&
+  INDEED_SMART_APPLY_PATH.test(location.pathname);
+if (isIndeedSmartApply) watchIndeedApplication();
+
 // Manual capture from the popup
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg?.type === "APPLYTRACK_SCRAPE") {
-    const payload = platformForHost() === "JobStreet" ? jobStreetSnapshot() : scrapePage();
-    sendResponse({ payload });
-    return true;
-  }
+  if (msg?.type !== "APPLYTRACK_SCRAPE") return;
+  const payload = isIndeedSmartApply ? indeedApplicationSnapshot()
+    : capturePlatform === "JobStreet" ? jobStreetSnapshot()
+    : scrapePage();
+  sendResponse({ payload });
+  return true;
 });

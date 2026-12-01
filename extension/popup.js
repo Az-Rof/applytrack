@@ -58,7 +58,7 @@ async function renderAuth() {
   const platform = target?.platform;
   syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
   syncBtn.disabled = !platform || jobStreetSyncPending;
-  if (!platform) setStatus("Open a Glints, JobStreet, or LinkedIn tab to sync.");
+  if (!platform) setStatus("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
 }
 
 authLoginBtn.addEventListener("click", async () => {
@@ -233,9 +233,9 @@ syncBtn.addEventListener("click", async () => {
     const summaryText = formatSummary(res.result?.summary);
     const conflicts = res.result?.summary?.conflicts?.length;
     setStatus(
-      summaryText
+      res.result?.message ?? (summaryText
         ? `${res.platform} sync ✓ ${summaryText}`
-        : `${res.platform} sync ✓ (nothing to change)`,
+        : `${res.platform} sync ✓ (nothing to change)`),
       conflicts ? "" : "ok",
     );
     await renderActivity();

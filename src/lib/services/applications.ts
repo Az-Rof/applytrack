@@ -91,7 +91,7 @@ export async function getApplication(userId: string, id: string) {
 
 export async function createApplication(
   userId: string,
-  input: CreateApplicationInput & { source?: "MANUAL" | "EXTENSION" },
+  input: CreateApplicationInput & { source?: "MANUAL" | "EXTENSION" | "IMPORT" },
 ) {
   const normalized = normalizeUrl(input.jobUrl);
 

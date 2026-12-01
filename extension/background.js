@@ -315,6 +315,51 @@ function syncPlatformForUrl(url) {
   return null;
 }
 
+function isIndeedMyJobs(url) {
+  return /^https:\/\/myjobs\.indeed\.com\/(?:applied|interviews|archived)\/?(?:[?#]|$)/i.test(url ?? "");
+}
+
+async function syncIndeedStatuses(tab) {
+  const { apiUrl, apiKey } = await getSettings();
+  const session = await requireSession(apiUrl);
+  const snapshot = await chrome.tabs.sendMessage(tab.id, { type: "APPLYTRACK_READ_INDEED_STATUSES" }, { frameId: 0 })
+    .catch(() => null);
+  if (!snapshot) {
+    throw new Error("ApplyTrack could not connect to this Indeed tab. Reload the extension and refresh My jobs.");
+  }
+  if (!snapshot.jobs?.length) {
+    if (!snapshot.listRead) throw new Error("Indeed's My jobs list has not loaded. Refresh this tab and wait for the list before syncing.");
+    if (snapshot.unknownStatuses) {
+      const codes = (snapshot.unknownCodes ?? []).filter((code) => typeof code === "string" && /^[A-Z_]{1,50}$/.test(code));
+      throw new Error(`Indeed returned a status that ApplyTrack does not recognize${codes.length ? ` (${codes.join(", ")})` : ""}.`);
+    }
+    return {
+      summary: { updated: 0, unchanged: 0, conflicts: [] },
+      message: snapshot.total
+        ? `Indeed returned ${snapshot.total} applications, but none had enough information to sync.`
+        : "Indeed returned an empty My jobs list.",
+    };
+  }
+  const summary = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
+  for (const job of snapshot.jobs) {
+    try {
+      const result = await postPlatformSync({
+        apiUrl, apiKey, token: session.token, path: "/api/sync/indeed/status", body: job,
+      });
+      if (result.created) summary.created++;
+      else if (result.updated) summary.updated++;
+      else summary.unchanged++;
+    } catch (err) {
+      if (!/No matching Indeed application|Multiple Indeed applications match|application changed in ApplyTrack/i.test(err.message)) throw err;
+      summary.conflicts.push({ jobTitle: job.jobTitle, error: err.message });
+    }
+  }
+  if (summary.conflicts.length === snapshot.jobs.length) {
+    throw new Error(summary.conflicts[0].error);
+  }
+  return { summary };
+}
+
 // Injected into the tracker tab. Only read rendered job rows and their labels.
 function readLinkedInTrackerJobs(stage) {
   if (!/^\/jobs-tracker\/?$/.test(location.pathname) ||
@@ -569,12 +614,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let platform;
     try {
       const tab = await chrome.tabs.get(message.tabId);
-      platform = syncPlatformForUrl(tab.url);
+      platform = isIndeedMyJobs(tab.url) ? "Indeed" : syncPlatformForUrl(tab.url);
       if (type === "APPLYTRACK_GET_SYNC_TARGET") {
         sendResponse({ platform });
         return;
       }
-      if (!platform) throw new Error("Open a Glints, JobStreet, or LinkedIn tab to sync.");
+      if (!platform) throw new Error("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
       if (platform === "JobStreet") {
         await startJobStreetSync(tab);
         sendResponse({ ok: true, pending: true, platform });
@@ -583,8 +628,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const result = platform === "LinkedIn"
         ? await syncLinkedInApplications(tab)
-        : await syncGlintsApplications();
-      await reportSyncResult(platform, result.summary);
+        : platform === "Indeed" ? await syncIndeedStatuses(tab) : await syncGlintsApplications();
+      if (result.message) {
+        await logActivity({ status: "synced", platform, label: result.message });
+        notify(platform + " sync finished", result.message);
+      } else {
+        await reportSyncResult(platform, result.summary);
+      }
       sendResponse({ ok: true, result, platform });
     } catch (err) {
       const error = String(err.message || err);
@@ -620,6 +670,34 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       }
       await clearSession();
       sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message?.type === "APPLYTRACK_INDEED_STATUS") {
+    if (_sender.frameId !== 0 || !_sender.tab?.id || !isIndeedMyJobs(_sender.url)) return;
+    (async () => {
+      try {
+        const { apiUrl, apiKey, autoCapture } = await getSettings();
+        if (!autoCapture) {
+          sendResponse({ skipped: true });
+          return;
+        }
+        const session = await requireSession(apiUrl);
+        const result = await postPlatformSync({
+          apiUrl, apiKey, token: session.token, path: "/api/sync/indeed/status", body: message.job,
+        });
+        if (result.updated) {
+          const label = `${result.jobTitle} @ ${result.companyName}`;
+          await logActivity({ status: "synced", label, platform: "Indeed", id: result.id });
+          notify("Indeed status updated", label);
+        }
+        sendResponse({ ok: true, result });
+      } catch (err) {
+        const error = String(err.message || err);
+        sendResponse({ ok: false, error });
+        await reportSyncError("Indeed", error).catch(() => {});
+      }
     })();
     return true;
   }

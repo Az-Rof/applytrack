@@ -106,6 +106,24 @@ open an employer or ATS page. After submitting the application there, change
 the status to **Applied** in ApplyTrack. Clicked Apply records are excluded
 from submitted-application analytics until their status is updated.
 
+On Indeed, automatic capture tracks Smart Apply submissions when Indeed displays
+the submission confirmation. The extension records the job title, company, and
+location using the Indeed posting link. Applications on employer websites are
+outside this flow.
+
+With Auto Capture enabled, changes made through **My jobs → Update status**
+also update matching applications already in ApplyTrack. Indeed's Interviewing,
+Offer received, Hired, Not selected by employer, and No longer interested
+map to Interview, Offer, Accepted, Rejected, and Withdrawn. ApplyTrack writes
+the status and its history once Indeed confirms the update. The automatic
+update uses Indeed's job key.
+
+To recover a missed status change, open the Indeed My jobs list that displays
+the updated application and press **Sync Indeed**. This imports confirmed
+Indeed submissions and updates matching ApplyTrack records. An ordinary
+Applied entry keeps an existing status. A confirmed reset to Applied is
+recorded in the application's history.
+
 ### Auth: email + password (user id)
 
 Every account is a user identified by its `id`. **Register** on `/login`

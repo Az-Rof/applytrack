@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ApplyTrack — Auto Capture",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "Automatically tracks job applications from Glints, JobStreet, LinkedIn, Kalibrr and Indeed.",
   "permissions": ["storage", "activeTab", "scripting", "notifications", "cookies"],
   "host_permissions": [
@@ -22,6 +22,17 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": ["https://myjobs.indeed.com/*"],
+      "js": ["indeed-myjobs.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://myjobs.indeed.com/*"],
+      "js": ["indeed-myjobs-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "*://*.glints.com/*",
