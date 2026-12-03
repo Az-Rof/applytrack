@@ -205,6 +205,18 @@ async function updateExistingApplication(
   let changed = false;
   const data: Prisma.ApplicationUpdateInput = {};
 
+  if (candidate.platform === "LinkedIn" && existing.source === "IMPORT") {
+    const normalizeTitle = (title: string) =>
+      title.replace(/\s*\((?:pekerjaan terverifikasi|verified job)\)\s*$/i, "").trim().toLowerCase();
+    const incomingTitle = normalizeTitle(candidate.jobTitle);
+    if (normalizeTitle(existing.companyName) === normalizeTitle(existing.jobTitle) &&
+      normalizeTitle(candidate.companyName) !== incomingTitle && normalizeTitle(existing.jobTitle) === incomingTitle) {
+      data.jobTitle = candidate.jobTitle.slice(0, 200);
+      data.companyName = candidate.companyName.slice(0, 200);
+      changed = true;
+    }
+  }
+
   // Fill gaps; never overwrite user-provided values with candidates' values.
   if (!existing.location && candidate.location) {
     data.location = candidate.location.slice(0, 200);

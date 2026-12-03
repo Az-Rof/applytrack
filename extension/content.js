@@ -99,9 +99,10 @@ function fromJsonLd() {
   for (const s of scripts) {
     try {
       const data = JSON.parse(s.textContent);
-      const list = Array.isArray(data) ? data : [data];
+      const list = (Array.isArray(data) ? data : [data])
+        .flatMap((node) => [node, ...(Array.isArray(node?.["@graph"]) ? node["@graph"] : [])]);
       for (const node of list) {
-        if (node["@type"] === "JobPosting") {
+        if (node?.["@type"] === "JobPosting" || node?.["@type"]?.includes?.("JobPosting")) {
           return {
             jobTitle: node.title ?? "",
             companyName:
@@ -129,26 +130,85 @@ function fromJsonLd() {
   return null;
 }
 
+function companyNearJobTitle(selector, companyLink) {
+  const heading = document.querySelector(selector) ?? document.querySelector("h1");
+  const header = heading?.closest([
+    "header", "[data-testid*='JobInfoHeader']",
+    ".job-details-jobs-unified-top-card", ".jobs-unified-top-card",
+    ".jobsearch-JobInfoHeader",
+  ].join(", "));
+  if (!header) return "";
+  const names = new Set([...header.querySelectorAll(companyLink)]
+    .map((link) => (link.innerText ?? "").trim().replace(/\s+/g, " "))
+    .filter(Boolean));
+  return names.size === 1 ? [...names][0] : "";
+}
+
+function linkedInDetailsNearApply(button) {
+  for (let node = button.parentElement, depth = 0; node && depth < 7; node = node.parentElement, depth++) {
+    const headings = node.querySelectorAll("h1, h2, [role='heading']");
+    if (!headings.length) continue;
+    if (headings.length > 1) return {};
+    const links = node.querySelectorAll("a[href*='/company/'], a[href*='/showcase/']");
+    const names = new Set([...links].map((link) => link.innerText?.trim()).filter(Boolean));
+    if (names.size > 1) return {};
+    if (names.size === 1) return {
+      jobTitle: headings[0].innerText?.trim().slice(0, 200),
+      companyName: [...names][0].slice(0, 200),
+    };
+  }
+  return {};
+}
+
+function selectedLinkedInJobId() {
+  if (!/^\/jobs\//i.test(location.pathname)) return;
+  const id = location.pathname.match(/^\/jobs\/view\/(?:[^/]+-)?(\d{1,24})\/?$/i)?.[1] ??
+    new URLSearchParams(location.search).get("currentJobId");
+  return /^\d{1,24}$/.test(id ?? "") ? id : undefined;
+}
+
+function linkedInSelectedCard(id) {
+  if (!id) return {};
+  const card = document.querySelector(`[data-job-id="${id}"], [data-occludable-job-id="${id}"]`);
+  if (!card) return {};
+  const title = card.querySelector(".job-card-list__title, a[href*='/jobs/view/']");
+  const company = card.querySelector(".job-card-container__primary-description, .artdeco-entity-lockup__subtitle, [data-testid='company-name']");
+  return { jobTitle: title?.innerText?.trim(), companyName: company?.innerText?.trim() };
+}
+
 function scrapePage() {
   const platform = platformForHost();
   const jsonLd = fromJsonLd() ?? {};
 
   let jobTitle = jsonLd.jobTitle;
   let companyName = jsonLd.companyName;
+  const linkedInId = platform === "LinkedIn" ? selectedLinkedInJobId() : undefined;
 
   // Platform-specific selectors (best-effort, kept short & resilient)
   if (platform === "LinkedIn") {
+    const card = linkedInSelectedCard(linkedInId);
     jobTitle ||= firstText([
       ".job-details-jobs-unified-top-card__job-title h1",
       ".jobs-unified-top-card__job-title",
-      "h1",
     ]);
+    jobTitle ||= card.jobTitle;
     companyName ||= firstText([
       ".job-details-jobs-unified-top-card__company-name",
       ".jobs-unified-top-card__company-name",
       ".jobs-details__main-content a[href*='/company/']",
       ".jobs-search__job-details--container a[href*='/company/']",
     ]);
+    companyName ||= card.companyName;
+    companyName ||= companyNearJobTitle("main h1", "a[href*='/company/'], a[href*='/showcase/']");
+    if (!companyName && /^\/jobs\/view\/(?:[^/]+-)?\d+\/?$/i.test(location.pathname)) {
+      companyName = new URLSearchParams(location.search).get("companyName")?.trim().slice(0, 200);
+    }
+    const [titleHint, companyHint, siteHint] = document.title.split("|").map((part) => part.trim());
+    if (linkedInId && siteHint === "LinkedIn" && companyHint && (!jobTitle || jobTitle === titleHint)) {
+      jobTitle ||= titleHint;
+      companyName ||= companyHint;
+    }
+    if (/^\/jobs\/view\//i.test(location.pathname)) jobTitle ||= firstText(["main h1", "h1"]);
   } else if (platform === "Glints") {
     jobTitle ||= firstText(["h1"]);
     companyName ||= firstText(["a[href*='/companies/']", "[data-testid='company-name']"]);
@@ -162,16 +222,17 @@ function scrapePage() {
     jobTitle ||= firstText([".jobsearch-JobInfoHeader-title", "h1"]);
     companyName ||= firstText([
       "[data-testid='inlineHeader-companyName']",
+      "[data-testid='companyName']",
+      "[data-company-name='true']",
+      ".jobsearch-InlineCompanyRating-companyName",
       ".jobsearch-CompanyInfoContainer a",
     ]);
+    companyName ||= companyNearJobTitle(".jobsearch-JobInfoHeader-title", "a[href*='/cmp/']");
   }
 
-  jobTitle ||= document.title.split(/[|\-–]/)[0].trim();
-  const selectedLinkedInJob = platform === "LinkedIn" && /^\/jobs\//i.test(location.pathname)
-    ? new URLSearchParams(location.search).get("currentJobId")
-    : null;
-  const canonical = /^\d{1,24}$/.test(selectedLinkedInJob ?? "")
-    ? `https://www.linkedin.com/jobs/view/${selectedLinkedInJob}`
+  jobTitle ||= platform === "LinkedIn" ? "" : document.title.split(/[|\-–]/)[0].trim();
+  const canonical = linkedInId
+    ? `https://www.linkedin.com/jobs/view/${linkedInId}`
     : document.querySelector('link[rel="canonical"]')?.href ?? location.href;
 
   return {
@@ -209,12 +270,15 @@ const APPLIED_LIST_RE = /my-activity|applied-jobs/i;
 const LINKEDIN_EASY_APPLY_RE =
   /\b(?:(?:easy|quick)[\s_-]*apply|(?:lamar|melamar|lamaran)\s+(?:mudah|cepat))\b/i;
 const LINKEDIN_EXTERNAL_APPLY_RE =
-  /^(?:apply(?: now| for this job)?|lamar(?: sekarang| pekerjaan ini)?|melamar|ajukan lamaran)$|^(?:apply (?:to|for|on|at)|lamar (?:untuk|ke|di|posisi))\s/i;
+  /^(?:apply(?: now| for this job)?|lamar(?: sekarang| pekerjaan ini)?|melamar|ajukan lamaran)$|^(?:apply (?:to|for|on|at)|(?:lamar|melamar) (?:untuk|ke|di|posisi))\s/i;
 const LINKEDIN_EXTERNAL_HINT_RE = /\b(?:company (?:site|website)|external (?:site|website)|apply off[ -]?site|situs (?:web )?(?:perusahaan|eksternal)|situs pihak ketiga)\b/i;
-const LINKEDIN_TRACKER_QUESTION_RE = /anda sudah selesai melamar|(?:did you|have you) (?:finish(?:ed)? applying|apply|applied)|did you complete your application/i;
+const LINKEDIN_NEW_TAB_RE =
+  /[\s,.:—–-]*(?:\(\s*)?(?:(?:opens?|opening)(?: (?:in|a|new|another))* (?:tab|window)|(?:membuka|dibuka)(?: (?:di|dalam))? (?:tab|jendela) baru)\s*\)?[.!]?$/i;
+const LINKEDIN_TRACKER_QUESTION_RE =
+  /(?:anda sudah selesai melamar|sudahkah anda melamar|did you (?:finish applying|apply|complete your application)|have you (?:finished applying|applied))/i;
 const LINKEDIN_SUBMIT_RE = /\b(?:submit\s+application|kirim\s+lamaran)\b/i;
 const LINKEDIN_SUCCESS_RE =
-  /^(?:lamaran (?:anda |kamu )?(?:(?:telah|sudah|berhasil) )?dikirim|(?:your )?application (?:(?:has been|was) )?(?:successfully )?(?:sent|submitted))[.!]?$/i;
+  /^(?:lamaran (?:anda |kamu )?(?:(?:telah|sudah|berhasil) )?dikirim(?: ke (.{1,200}?))?|(?:your )?application (?:(?:has been|was) )?(?:successfully )?(?:sent|submitted)(?: to (.{1,200}?))?)[.!]?$/i;
 
 const FLOW_TIMEOUT_MS = 10 * 60 * 1000; // user has 10 minutes to finish
 
@@ -253,7 +317,7 @@ async function sendCaptureMessage(message) {
   try {
     // A tab opened before an extension reload can still run this script.
     if (!chrome.runtime?.id) return;
-    await chrome.runtime.sendMessage(message);
+    return await chrome.runtime.sendMessage(message);
   } catch (error) {
     // Reloading between the check and the send can also invalidate the context.
     if (!/extension context invalidated/i.test(error?.message ?? "")) {
@@ -266,15 +330,88 @@ function sendCapture(payload, reason) {
   return sendCaptureMessage({ type: "APPLYTRACK_CAPTURE", payload, reason });
 }
 
-function confirmLinkedInExternalApplication(button) {
-  const label = button.innerText?.trim() || button.getAttribute("aria-label")?.trim();
-  if (!/^(?:yes|ya|sudah)$/i.test(label ?? "")) return;
-  for (let node = button.parentElement, depth = 0; node && node !== document.body && depth < 4; node = node.parentElement, depth++) {
-    const text = (node.innerText ?? "").replace(/\s+/g, " ");
+function isLinkedInClickedApplyTracker() {
+  return /^\/jobs-tracker\/?$/i.test(location.pathname) &&
+    new URLSearchParams(location.search).get("stage") === "clicked_apply";
+}
+
+let linkedInTrackerJob;
+let lastLinkedInClickedJob;
+
+function isLinkedInTrackerConfirmation(button) {
+  const labels = [button.innerText, button.getAttribute("aria-label")];
+  if (!labels.some((value) => /^(?:ya|yes|sudah)$/i.test(value?.trim() ?? ""))) return false;
+  for (let node = button.parentElement; node && node !== document.body; node = node.parentElement) {
+    const text = (node.innerText ?? "").trim().replace(/\s+/g, " ");
+    if (text.length > 700) return false;
     if (!LINKEDIN_TRACKER_QUESTION_RE.test(text)) continue;
-    void sendCaptureMessage({ type: "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL" });
+    const links = [...node.querySelectorAll("a[href*='/jobs/view/']")];
+    if (links.length > 1) return;
+    if (!links.length) continue;
+    const link = links[0];
+    const id = new URL(link.href).pathname.match(/^\/jobs\/view\/(?:[^/]+-)?(\d{1,24})\/?$/i)?.[1];
+    const cleanTitle = (value) => value.replace(/\s*\((?:pekerjaan terverifikasi|verified job)\)\s*$/i, "").trim();
+    const jobTitle = cleanTitle((link.innerText ?? "").split(/\r?\n/)[0]);
+    const lines = (node.innerText ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const index = lines.findIndex((line) => cleanTitle(line) === jobTitle);
+    const companyLine = index < 0 ? "" : lines.slice(index + 1).find((line) => cleanTitle(line) !== jobTitle);
+    const companyName = companyLine?.split(/[·•]/)[0].trim();
+    if (id && jobTitle && companyName &&
+      !/^(?:posted|diposting|dibagikan|anda|did you|add (?:a )?note|tambahkan catatan)\b/i.test(companyName)) {
+      return { id, jobTitle: jobTitle.slice(0, 200), companyName: companyName.slice(0, 200) };
+    }
     return;
   }
+  return false;
+}
+
+function isLinkedInExternalApply(button, label) {
+  if (LINKEDIN_EASY_APPLY_RE.test(label)) return false;
+  const labels = [button.innerText, button.getAttribute("aria-label"), button.getAttribute("title")];
+  return labels.some((value) => {
+    const text = (value ?? "").trim().replace(/\s+/g, " ").replace(LINKEDIN_NEW_TAB_RE, "").trim();
+    return LINKEDIN_EXTERNAL_APPLY_RE.test(text);
+  }) || LINKEDIN_EXTERNAL_HINT_RE.test(label) ||
+    /\b(?:apply[-_](?:external|offsite)|(?:external|offsite)[-_]apply)\b/i.test(button.getAttribute("data-testid") ?? "");
+}
+
+function watchLinkedInTrackerConfirmation() {
+  let observed = "";
+  new MutationObserver(() => {
+    const promotesApplication = isLinkedInClickedApplyTracker();
+    if (!promotesApplication && !/^\/jobs\//i.test(location.pathname)) {
+      observed = "";
+      return;
+    }
+    const pattern = promotesApplication
+      ? /(?:^|\b)(?:dipindahkan ke dilamar|moved to applied)(?:[.!]|$)/i
+      : /(?:dipindahkan ke.{0,100}\bdiklik lamar\b|moved to.{0,100}\bclicked apply\b)/i;
+    const notices = document.querySelectorAll("a[href*='jobs-tracker'], [role='alert'], [role='status'], [aria-live], button, [role='link']");
+    const current = [...notices].some((notice) => {
+      if (notice.matches?.("button, [role='link']") &&
+        !/^(?:diklik lamar|clicked apply|dilamar|applied)$/i.test(notice.innerText?.trim() ?? "")) return false;
+      if (!notice.getClientRects().length) return false;
+      for (let node = notice, depth = 0; node && depth < 5; node = node.parentElement, depth++) {
+        const text = (node.innerText ?? "").trim().replace(/\s+/g, " ");
+        if (text.length > 160) break;
+        if (pattern.test(text)) return true;
+      }
+      return false;
+    });
+    const confirmation = current ? (promotesApplication ? "applied" : "clicked_apply") : "";
+    if (confirmation && confirmation !== observed) {
+      if (promotesApplication) {
+        const pending = linkedInTrackerJob;
+        linkedInTrackerJob = undefined;
+        if (pending?.expiresAt > Date.now()) {
+          void sendCaptureMessage({ type: "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL", job: pending.job });
+        }
+      } else if (selectedLinkedInJobId() && lastLinkedInClickedJob !== location.href) {
+        captureClickedApply();
+      }
+    }
+    observed = confirmation;
+  }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "aria-hidden"] });
 }
 
 /** Phase 2: completion detected — send the (snapshotted) application. */
@@ -297,12 +434,23 @@ function capture(reason, delay = 2500) {
 /** LinkedIn's regular Apply button often leaves LinkedIn for an employer site.
  * Record that event as a click; it does not prove the application was sent.
  */
-function captureClickedApply() {
+function captureClickedApply(button) {
   flowActive = false;
   pendingPayload = null;
   const payload = scrapePage();
+  if (button && (!payload.jobTitle || !payload.companyName)) {
+    const details = linkedInDetailsNearApply(button);
+    payload.jobTitle ||= details.jobTitle;
+    payload.companyName ||= details.companyName;
+  }
+  const pageUrl = location.href;
   payload.clickedApply = true;
-  void sendCapture(payload, "linkedin-clicked-apply");
+  if (payload.companyName) lastLinkedInClickedJob = pageUrl;
+  void sendCapture(payload, "linkedin-clicked-apply").then((result) => {
+    if (!result?.ok && !result?.skipped && lastLinkedInClickedJob === pageUrl) {
+      lastLinkedInClickedJob = undefined;
+    }
+  });
 }
 
 function isCompletionSignal(label) {
@@ -318,43 +466,50 @@ function isCompletionSignal(label) {
   return false;
 }
 
-function linkedinSuccessVisible() {
+function linkedInSubmissionConfirmation() {
   const text = document.body?.innerText ?? "";
-  return text.split(/\r?\n/).some((line) =>
-    LINKEDIN_SUCCESS_RE.test(line.trim().replace(/\s+/g, " ")),
-  );
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.trim().replace(/\s+/g, " ").match(LINKEDIN_SUCCESS_RE);
+    if (match) return { companyName: match[1] ?? match[2] };
+  }
+  return null;
 }
 
 const capturePlatform = platformForHost();
 
 if (capturePlatform === "LinkedIn") {
-  document.addEventListener("click", (event) => {
+  watchLinkedInTrackerConfirmation();
+  function onLinkedInClick(event) {
+    if (event.type === "auxclick" && event.button !== 1) return;
     const target = event.target instanceof Element ? event.target : null;
     const button = target?.closest("button, a, [role='button'], input[type='submit']");
     if (!button) return;
-    if (/^\/jobs-tracker\/?$/i.test(location.pathname) &&
-      new URLSearchParams(location.search).get("stage") === "clicked_apply") {
-      confirmLinkedInExternalApplication(button);
+    if (isLinkedInClickedApplyTracker()) {
+      const job = event.type !== "auxclick" && isLinkedInTrackerConfirmation(button);
+      linkedInTrackerJob = job ? { job, expiresAt: Date.now() + 15_000 } : undefined;
       return;
     }
-    if (!/^\/jobs\/view\/(?:[^/]+-)?\d+\/?$/i.test(location.pathname) &&
-      !(/^\/jobs\//i.test(location.pathname) &&
-        /^\d{1,24}$/.test(new URLSearchParams(location.search).get("currentJobId") ?? ""))) return;
+    if (!selectedLinkedInJobId()) return;
     const label = labelOf(button);
-    if (!label || label.length >= 200) return;
-    const externalApply = [button.innerText, button.getAttribute("aria-label"), button.getAttribute("title")]
-      .some((value) => LINKEDIN_EXTERNAL_APPLY_RE.test(value?.trim().replace(/\s+/g, " ") ?? "")) ||
-      LINKEDIN_EXTERNAL_HINT_RE.test(label);
+    const externalApply = isLinkedInExternalApply(button, label);
+
+    if (event.type === "auxclick") {
+      if (button.tagName === "A" && externalApply &&
+        !button.closest("[role='dialog'], dialog")) captureClickedApply(button);
+      return;
+    }
 
     if (flowActive && LINKEDIN_SUBMIT_RE.test(label)) {
-      linkedinSuccessWasVisible = linkedinSuccessVisible();
+      linkedinSuccessWasVisible = Boolean(linkedInSubmissionConfirmation());
       linkedinSubmitPending = true;
     } else if (LINKEDIN_EASY_APPLY_RE.test(label)) {
       startFlow();
     } else if (externalApply && !button.closest("[role='dialog'], dialog")) {
-      captureClickedApply();
+      captureClickedApply(button);
     }
-  }, true);
+  }
+  document.addEventListener("click", onLinkedInClick, true);
+  document.addEventListener("auxclick", onLinkedInClick, true);
 
   setInterval(() => {
     if (!flowActive) return;
@@ -365,12 +520,13 @@ if (capturePlatform === "LinkedIn") {
       return;
     }
     if (!linkedinSubmitPending) return;
-    const visible = linkedinSuccessVisible();
-    if (visible && !linkedinSuccessWasVisible) {
+    const confirmation = linkedInSubmissionConfirmation();
+    if (confirmation && !linkedinSuccessWasVisible) {
+      if (confirmation.companyName) pendingPayload.companyName = confirmation.companyName;
       pendingPayload.appliedAt = new Date().toISOString();
       capture("linkedin-application-confirmed", 0);
     }
-    linkedinSuccessWasVisible = visible;
+    linkedinSuccessWasVisible = Boolean(confirmation);
   }, 500);
 } else if (capturePlatform !== "JobStreet" && capturePlatform !== "Indeed") {
   document.addEventListener(
@@ -427,6 +583,10 @@ if (capturePlatform === "LinkedIn") {
 
 /* ---------------------------- Indeed Smart Apply -------------------------- */
 const INDEED_SMART_APPLY_PATH = /^\/beta\/indeedapply\/applybyapplyablejobid\/?$/i;
+const INDEED_FORM_PATH = /^\/beta\/indeedapply\/form(?:\/|$)/i;
+const INDEED_POST_APPLY_PATH = /^\/beta\/indeedapply\/form\/post-apply\/?$/i;
+const INDEED_PENDING_JOB = "applytrack:indeed-pending-job";
+const INDEED_PENDING_MAX_AGE = 2 * 60 * 60 * 1000;
 const INDEED_SUBMITTED_RE =
   /^(?:your application has been submitted|your application was submitted to .+|lamaran (?:anda |kamu )?(?:(?:telah|sudah|berhasil) )?(?:dikirim|terkirim))[.!]?$/i;
 
@@ -457,8 +617,42 @@ function indeedApplicationSnapshot() {
   return null;
 }
 
+function readIndeedPendingJob() {
+  try {
+    const pending = JSON.parse(sessionStorage.getItem(INDEED_PENDING_JOB) ?? "null");
+    const job = pending?.job;
+    if (pending?.expiresAt > Date.now() &&
+      job?.platform === "Indeed" && typeof job.jobTitle === "string" && typeof job.companyName === "string" &&
+      /^https:\/\/www\.indeed\.com\/viewjob\?jk=[0-9a-f]{16}$/.test(job.jobUrl)) {
+      return {
+        expiresAt: pending.expiresAt,
+        job: {
+          platform: "Indeed",
+          jobTitle: job.jobTitle.slice(0, 200),
+          companyName: job.companyName.slice(0, 200),
+          location: typeof job.location === "string" ? job.location.slice(0, 200) : "",
+          jobUrl: job.jobUrl,
+        },
+      };
+    }
+  } catch {
+    // The tab may block session storage.
+  }
+  return null;
+}
+
 function watchIndeedApplication() {
-  const snapshot = indeedApplicationSnapshot();
+  const initial = indeedApplicationSnapshot();
+  const isStart = INDEED_SMART_APPLY_PATH.test(location.pathname);
+  let pending = isStart ? null : readIndeedPendingJob();
+  if (initial) pending = { job: initial, expiresAt: Date.now() + INDEED_PENDING_MAX_AGE };
+  try {
+    if (pending) sessionStorage.setItem(INDEED_PENDING_JOB, JSON.stringify(pending));
+    else if (isStart) sessionStorage.removeItem(INDEED_PENDING_JOB);
+  } catch {
+    // An in-page confirmation can still use the in-memory snapshot.
+  }
+  const snapshot = pending?.job;
   if (!snapshot) return;
 
   function checkConfirmation() {
@@ -467,7 +661,18 @@ function watchIndeedApplication() {
       INDEED_SUBMITTED_RE.test((element.innerText ?? "").trim().replace(/\s+/g, " ")));
     if (!confirmed) return;
     observer.disconnect();
-    void sendCapture({ ...snapshot, appliedAt: new Date().toISOString() }, "indeed-application-confirmed");
+    void sendCapture({ ...snapshot, appliedAt: new Date().toISOString() }, "indeed-application-confirmed")
+      .then((result) => {
+        if (!result?.ok) return;
+        try {
+          const stored = readIndeedPendingJob();
+          if (stored?.job.jobUrl === snapshot.jobUrl && stored.expiresAt === pending.expiresAt) {
+            sessionStorage.removeItem(INDEED_PENDING_JOB);
+          }
+        } catch {
+          // The capture was already saved.
+        }
+      });
   }
 
   const observer = new MutationObserver(checkConfirmation);
@@ -476,13 +681,14 @@ function watchIndeedApplication() {
 }
 
 const isIndeedSmartApply = location.hostname === "smartapply.indeed.com" &&
-  INDEED_SMART_APPLY_PATH.test(location.pathname);
+  (INDEED_SMART_APPLY_PATH.test(location.pathname) || INDEED_FORM_PATH.test(location.pathname));
 if (isIndeedSmartApply) watchIndeedApplication();
 
 // Manual capture from the popup
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type !== "APPLYTRACK_SCRAPE") return;
-  const payload = isIndeedSmartApply ? indeedApplicationSnapshot()
+  const payload = isIndeedSmartApply ? indeedApplicationSnapshot() ??
+    (INDEED_POST_APPLY_PATH.test(location.pathname) ? readIndeedPendingJob()?.job : null)
     : capturePlatform === "JobStreet" ? jobStreetSnapshot()
     : scrapePage();
   sendResponse({ payload });

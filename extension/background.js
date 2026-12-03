@@ -382,17 +382,18 @@ function readLinkedInTrackerJobs(stage) {
     }
   }
   function addJob(element, id, title) {
-    const jobTitle = title ?? linesOf(element)[0];
+    const cleanTitle = (value) => value?.replace(/\s*\((?:pekerjaan terverifikasi|verified job)\)\s*$/i, "").trim();
+    const jobTitle = cleanTitle(title ?? linesOf(element)[0]);
     if (!id || !jobTitle || jobs.has(id)) return;
 
     const cell = element.closest("td, [role='cell'], [role='gridcell']");
     let companyLine;
-    const titleLine = linesOf(element)[0];
     for (let node = element, depth = 0; node && node !== root && depth < 6; node = node.parentElement, depth++) {
       if (node.querySelectorAll(jobLinkSelector).length > 1) break;
       const lines = linesOf(node);
-      const titleIndex = lines.indexOf(titleLine);
-      const next = titleIndex < 0 ? "" : lines[titleIndex + 1];
+      const titleIndex = lines.findIndex((line) => cleanTitle(line) === jobTitle);
+      const remaining = titleIndex < 0 ? [] : lines.slice(titleIndex + 1);
+      const next = remaining.find((line) => cleanTitle(line) !== jobTitle);
       if (next && !/^(?:posted|diposting|dibagikan|applied|dilamar|add (?:a )?note|tambahkan catatan)\b/i.test(next)) {
         companyLine = next;
         break;
@@ -401,7 +402,7 @@ function readLinkedInTrackerJobs(stage) {
     }
     if (!companyLine) return;
     const [companyName, ...place] = companyLine.split(/\s*[·•]\s*/);
-    if (!companyName) return;
+    if (!companyName || cleanTitle(companyName).toLowerCase() === jobTitle.toLowerCase()) return;
     jobs.set(id, {
       id,
       jobTitle: jobTitle.slice(0, 200),
@@ -442,7 +443,8 @@ function readLinkedInTrackerJobs(stage) {
   return empty ? [] : null;
 }
 
-async function syncLinkedInApplications(tab, stage = linkedInTrackerStage(tab.url) ?? "applied") {
+async function syncLinkedInApplications(tab) {
+  const stage = linkedInTrackerStage(tab.url) ?? "applied";
   const { apiUrl, apiKey } = await getSettings();
   const session = await requireSession(apiUrl);
   const existingTab = linkedInTrackerStage(tab.url) === stage;
@@ -587,17 +589,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message?.type;
   if (type === "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL") {
-    if (sender.frameId !== 0 || !sender.tab?.id ||
-      linkedInTrackerStage(sender.url) !== "clicked_apply") return;
+    if (sender.frameId !== 0 || !sender.tab?.id || syncPlatformForUrl(sender.url) !== "LinkedIn") return;
+    if (linkedInTrackerStage(sender.url) !== "clicked_apply") return;
     (async () => {
       try {
-        if (!(await getSettings()).autoCapture) {
+        const { apiUrl, apiKey, autoCapture } = await getSettings();
+        if (!autoCapture) {
           sendResponse({ skipped: true });
           return;
         }
-        // Let LinkedIn finish the user's update before reading Applied.
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        const result = await syncLinkedInApplications(sender.tab, "applied");
+        const session = await requireSession(apiUrl);
+        const result = await postPlatformSync({
+          apiUrl, apiKey, token: session.token, path: "/api/sync/linkedin",
+          body: { stage: "applied", jobs: [message.job] },
+        });
         await reportSyncResult("LinkedIn", result.summary);
         sendResponse({ ok: true, result });
       } catch (err) {
@@ -734,19 +739,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse({ ok: true, result });
     } catch (err) {
       const error = String(err.message || err);
-      if (message.reason === "linkedin-clicked-apply" &&
-        syncPlatformForUrl(_sender.url) === "LinkedIn" && _sender.tab &&
-        /could not extract required fields/i.test(error)) {
-        try {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          const result = await syncLinkedInApplications(_sender.tab, "clicked_apply");
-          await reportSyncResult("LinkedIn", result.summary);
-          sendResponse({ ok: true, result });
-          return;
-        } catch {
-          // Report the original capture failure below.
-        }
-      }
       await logActivity({
         status: "error",
         label: message.payload?.jobTitle || "Unknown job",
@@ -755,7 +747,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
       // Content-validation failures ("capture fired on a page without job
       // context") are noisy for auto-capture — log them only, no popup.
-      if (!/could not extract required fields/i.test(error)) {
+      if (message.reason === "linkedin-clicked-apply" || !/could not extract required fields/i.test(error)) {
         notify("Capture failed", error);
       }
       sendResponse({ ok: false, error });

@@ -310,10 +310,11 @@ single Sync button dispatches to Glints, JobStreet, or LinkedIn based on the act
 With a signed-in LinkedIn tab active, press **Sync LinkedIn** in the extension.
 On **Job Tracker → Clicked Apply**, it imports the displayed rows as **Clicked
 Apply**. On **Applied**, or from another LinkedIn page, it imports the displayed
-Applied rows and promotes matching **Clicked Apply** records. With automatic
-capture enabled, pressing **Yes** on LinkedIn's external application question
-also triggers a read of the first **Applied** page. Open additional tracker
-pages and press **Sync LinkedIn** again to import their rows. Records with a
+Applied rows and promotes matching **Clicked Apply** records. Automatic capture
+uses the current LinkedIn tab. After **Yes**, it updates the selected application
+when the row has an identifiable job link and LinkedIn confirms the move.
+Use **Sync LinkedIn** from **Applied** to recover a missed update. Open additional
+tracker pages and press **Sync LinkedIn** again to import their rows. Records with a
 later status keep it. New imports use the sync date if no submission date is available.
 
 ## Data model
