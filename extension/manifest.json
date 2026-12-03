@@ -9,6 +9,7 @@
     "https://id.jobstreet.com/*",
     "*://*.linkedin.com/*",
     "*://*.kalibrr.com/*",
+    "*://*.kalibrr.id/*",
     "*://*.indeed.com/*",
     "http://localhost:3000/*",
     "http://127.0.0.1:3000/*"
@@ -22,6 +23,12 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": ["https://*.kalibrr.com/*", "https://*.kalibrr.id/*"],
+      "js": ["kalibrr-page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": ["https://myjobs.indeed.com/*"],
       "js": ["indeed-myjobs.js"],
@@ -38,6 +45,7 @@
         "*://*.glints.com/*",
         "*://*.linkedin.com/*",
         "*://*.kalibrr.com/*",
+        "*://*.kalibrr.id/*",
         "*://*.indeed.com/*"
       ],
       "js": ["content.js"],

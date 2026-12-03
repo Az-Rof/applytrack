@@ -10,6 +10,7 @@ import {
 } from "@/lib/import/platform";
 import { isAutomaticStatusNote } from "@/lib/services/auto-reject";
 import { linkedInJobId } from "@/lib/import/linkedin";
+import { kalibrrJobId } from "@/lib/import/kalibrr";
 
 export type SyncConflict = {
   externalId: string;
@@ -124,15 +125,16 @@ async function findExisting(
     if (byUrlFragment) return byUrlFragment;
   }
 
-  if (candidate.platform === "LinkedIn") {
+  if (candidate.platform === "LinkedIn" || candidate.platform === "Kalibrr") {
+    const postingId = candidate.platform === "LinkedIn" ? linkedInJobId : kalibrrJobId;
     const matches = await prisma.application.findMany({
-      where: { userId, platform: "LinkedIn", jobUrl: { contains: candidate.jobExternalId } },
+      where: { userId, platform: candidate.platform, jobUrl: { contains: candidate.jobExternalId } },
       include: {
         statusHistory: { orderBy: { changedAt: "desc" }, take: 1, select: { note: true, changedAt: true } },
       },
     });
     const match = matches.find((app) => app.jobUrl === candidate.jobUrl) ??
-      matches.find((app) => linkedInJobId(app.jobUrl) === candidate.jobExternalId);
+      matches.find((app) => postingId(app.jobUrl) === candidate.jobExternalId);
     if (match) return match;
   }
 
@@ -150,6 +152,7 @@ async function findExisting(
 async function createImportedApplication(
   userId: string,
   candidate: PlatformApplicationCandidate,
+  source: "IMPORT" | "EXTENSION",
 ): Promise<Application> {
   const steps = timelineSteps(candidate);
   const last = steps[steps.length - 1];
@@ -166,7 +169,7 @@ async function createImportedApplication(
       salary: candidate.salary ?? null,
       appliedAt: candidate.appliedAt,
       status: last.newStatus,
-      source: "IMPORT",
+      source,
       externalId: candidate.externalId,
       jobClosed: candidate.jobClosed ?? false,
       jobClosedAt: candidate.jobClosedAt ?? null,
@@ -196,6 +199,7 @@ type UpdateOutcome = { changed: boolean; conflict?: SyncConflict };
 async function updateExistingApplication(
   existing: ExistingApplication,
   candidate: PlatformApplicationCandidate,
+  source: "IMPORT" | "EXTENSION",
 ): Promise<UpdateOutcome> {
   const steps = timelineSteps(candidate);
   const last = steps[steps.length - 1];
@@ -204,6 +208,12 @@ async function updateExistingApplication(
 
   let changed = false;
   const data: Prisma.ApplicationUpdateInput = {};
+
+  if (candidate.platform === "Kalibrr" && source === "EXTENSION" &&
+    existing.source === "IMPORT" && existing.appliedAt.getTime() === candidate.appliedAt.getTime()) {
+    data.source = "EXTENSION";
+    changed = true;
+  }
 
   if (candidate.platform === "LinkedIn" && existing.source === "IMPORT") {
     const normalizeTitle = (title: string) =>
@@ -246,7 +256,7 @@ async function updateExistingApplication(
   const jobFlag = candidate.jobFlag ?? null;
   if (
     candidate.platform !== "LinkedIn" &&
-    (candidate.platform !== "JobStreet" || candidate.jobClosed !== undefined) &&
+    ((candidate.platform !== "JobStreet" && candidate.platform !== "Kalibrr") || candidate.jobClosed !== undefined) &&
     (existing.jobClosed !== jobClosed ||
       existing.jobClosedAt?.getTime() !== jobClosedAt?.getTime() ||
       existing.jobFlag !== jobFlag)
@@ -262,6 +272,14 @@ async function updateExistingApplication(
     if (changed) {
       await prisma.application.update({ where: { id: existing.id }, data });
     }
+    return { changed };
+  }
+
+  // The list has no verified status-change timestamp. A basic completion
+  // entry must not reset an application that has already progressed.
+  if (candidate.platform === "Kalibrr" &&
+    (targetStatus === "APPLIED" || ["OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN"].includes(existing.status))) {
+    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
     return { changed };
   }
 
@@ -378,6 +396,7 @@ async function updateExistingApplication(
 export async function syncApplications(
   userId: string,
   candidates: PlatformApplicationCandidate[],
+  source: "IMPORT" | "EXTENSION" = "IMPORT",
 ): Promise<SyncSummary> {
   const summary: SyncSummary = {
     scanned: candidates.length,
@@ -391,7 +410,7 @@ export async function syncApplications(
     const existing = await findExisting(userId, candidate);
 
     if (existing) {
-      const outcome = await updateExistingApplication(existing, candidate);
+      const outcome = await updateExistingApplication(existing, candidate, source);
       if (outcome.conflict) summary.conflicts.push(outcome.conflict);
       if (outcome.changed) summary.updated += 1;
       else summary.unchanged += 1;
@@ -399,14 +418,14 @@ export async function syncApplications(
     }
 
     try {
-      await createImportedApplication(userId, candidate);
+      await createImportedApplication(userId, candidate, source);
       summary.created += 1;
     } catch (err) {
       // Possible unique-constraint race (same URL imported twice in
       // parallel): fall back to an update when the row now exists.
       const retry = await findExisting(userId, candidate);
       if (retry) {
-        const outcome = await updateExistingApplication(retry, candidate);
+        const outcome = await updateExistingApplication(retry, candidate, source);
         if (outcome.conflict) summary.conflicts.push(outcome.conflict);
         if (outcome.changed) summary.updated += 1;
         else summary.unchanged += 1;

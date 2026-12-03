@@ -9,7 +9,7 @@
 
 import type { ApplicationStatus } from "@/lib/status";
 
-export type PlatformName = "Glints" | "JobStreet" | "LinkedIn";
+export type PlatformName = "Glints" | "JobStreet" | "LinkedIn" | "Kalibrr";
 
 /** One entry of a platform's status timeline. */
 export type PlatformStatusEvent = {
@@ -104,6 +104,11 @@ const STATUS_MAPS: Record<PlatformName, Record<string, ApplicationStatus>> = {
   Glints: GLINTS_STATUS_MAP,
   JobStreet: JOBSTREET_STATUS_MAP,
   LinkedIn: { APPLIED: "APPLIED", CLICKEDAPPLY: "CLICKED_APPLY" },
+  Kalibrr: {
+    APPLICATIONCOMPLETE: "APPLIED",
+    FORREVIEW: "HR_SCREENING",
+    FORINTERVIEW: "INTERVIEW",
+  },
 };
 
 /**

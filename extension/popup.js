@@ -75,7 +75,7 @@ function detectSupportedBoard(url) {
   if (/id\.jobstreet\.com/i.test(url ?? "")) return "JobStreet";
   if (/linkedin\.com/i.test(url ?? "")) return "LinkedIn";
   if (/indeed\.com/i.test(url ?? "")) return "Indeed";
-  if (/kalibrr\.com/i.test(url ?? "")) return "Kalibrr";
+  if (/^https?:\/\/(?:[^./]+\.)*kalibrr\.(?:com|id)(?:[/?#]|$)/i.test(url ?? "")) return "Kalibrr";
   return null;
 }
 
@@ -132,7 +132,7 @@ async function renderAuth() {
   syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
   syncBtn.disabled = !platform || jobStreetSyncPending;
   if (!platform) {
-    setStatus("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
+    setStatus("Open a Glints, JobStreet, LinkedIn, Indeed My jobs, or Kalibrr tab to sync.");
   } else {
     setStatus("");
   }

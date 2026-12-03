@@ -66,13 +66,13 @@ const PLATFORM_GUIDES: PlatformGuide[] = [
   },
   {
     name: "Kalibrr",
-    badge: "Auto Capture",
-    capabilities: ["JSON-LD & DOM extraction", "Two-phase submit detection", "Manual popup capture"],
+    badge: "Extension Sync",
+    capabilities: ["Completed applications", "Application status", "Closed jobs"],
     summary:
-      "Detects Kalibrr application flows and saves job details automatically when submission completes.",
+      "Imports completed applications from your signed-in Kalibrr session.",
     steps: [
-      "Keep Auto-Capture enabled while applying on kalibrr.com.",
-      "Or open any Kalibrr job page and click Capture this job in the popup.",
+      "Open any page in your signed-in Kalibrr job seeker tab.",
+      "Open the ApplyTrack extension and click Sync Kalibrr.",
     ],
   },
 ];

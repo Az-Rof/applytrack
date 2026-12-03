@@ -12,6 +12,7 @@ const PLATFORM_RULES = {
   "id.jobstreet.com": { name: "JobStreet" },
   "linkedin.com": { name: "LinkedIn" },
   "kalibrr.com": { name: "Kalibrr" },
+  "kalibrr.id": { name: "Kalibrr" },
   "indeed.com": { name: "Indeed" },
 };
 
@@ -528,6 +529,12 @@ if (capturePlatform === "LinkedIn") {
     }
     linkedinSuccessWasVisible = Boolean(confirmation);
   }, 500);
+} else if (capturePlatform === "Kalibrr") {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.origin !== location.origin ||
+      event.data?.type !== "applytrack:kalibrr-submitted") return;
+    void sendCaptureMessage({ type: "APPLYTRACK_KALIBRR_SUBMITTED", job: event.data.job });
+  });
 } else if (capturePlatform !== "JobStreet" && capturePlatform !== "Indeed") {
   document.addEventListener(
     "click",

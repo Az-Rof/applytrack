@@ -312,7 +312,94 @@ function syncPlatformForUrl(url) {
   if (/^https:\/\/(?:[^./]+\.)*glints\.com(?:[/?#]|$)/i.test(url ?? "")) return "Glints";
   if (/^https:\/\/id\.jobstreet\.com(?:[/?#]|$)/i.test(url ?? "")) return "JobStreet";
   if (/^https:\/\/(?:[^./]+\.)*linkedin\.com(?:[/?#]|$)/i.test(url ?? "")) return "LinkedIn";
+  if (/^https:\/\/(?:[^./]+\.)*kalibrr\.(?:com|id)(?:[/?#]|$)/i.test(url ?? "")) return "Kalibrr";
   return null;
+}
+
+async function readKalibrrApplications() {
+  if (location.protocol !== "https:" || !/(^|\.)kalibrr\.(com|id)$/i.test(location.hostname)) {
+    return { error: "Open a Kalibrr tab to sync." };
+  }
+
+  const query = new URLSearchParams({
+    with_status: "true",
+    with_profiler_status: "true",
+    with_app_feedback_status: "true",
+  });
+  let rows;
+  try {
+    const response = await fetch(`/api/candidate/job_applications?${query}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+      headers: { Accept: "application/json" },
+    });
+    if (response.status === 401 || response.status === 403 || response.type === "opaqueredirect") {
+      return { error: "Open a tab where you are signed in to Kalibrr as a job seeker, then try again." };
+    }
+    if (response.status === 404) {
+      return { error: "This Kalibrr site does not serve the candidate application list. Switch to your signed-in job seeker tab." };
+    }
+    if (!response.ok) return { error: `Kalibrr returned HTTP ${response.status}.` };
+    rows = await response.json();
+  } catch {
+    return { error: "Could not load applications from this Kalibrr tab. Check your Kalibrr session and try again." };
+  }
+
+  if (!Array.isArray(rows)) return { error: "Kalibrr did not return an applications list. Sign in and try again." };
+  const text = (value, max = 200) => typeof value === "string" ? value.trim().slice(0, max) : "";
+  const jobs = new Map();
+  for (const row of rows) {
+    const job = row?.job;
+    const id = String(row?.job_id ?? "");
+    const jobTitle = text(job?.name);
+    const companyName = text(job?.company?.name) || text(job?.company_info?.name);
+    const companyCode = text(job?.company?.code) || text(job?.company_info?.code);
+    const slug = text(job?.slug);
+    const appliedAt = Date.parse(row?.date_application_completed);
+    if (!/^\d{1,24}$/.test(id) || !jobTitle || !companyName || !companyCode || !slug ||
+      !Number.isFinite(appliedAt)) continue;
+    const candidate = {
+      id, jobTitle, companyName, companyCode, slug,
+      appliedAt: new Date(appliedAt).toISOString(),
+      platformStatus: text(row.state_category?.name, 100) || "Application Complete",
+      ...(typeof job.active === "boolean" ? { jobClosed: !job.active } : {}),
+    };
+    jobs.set(id, candidate);
+  }
+  return { jobs: [...jobs.values()], skipped: rows.length - jobs.size };
+}
+
+async function syncKalibrrApplications(tab) {
+  const { apiUrl, apiKey } = await getSettings();
+  const session = await requireSession(apiUrl);
+  const [entry] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: "MAIN",
+    func: readKalibrrApplications,
+  });
+  const snapshot = entry?.result;
+  if (!Array.isArray(snapshot?.jobs)) {
+    throw new Error(snapshot?.error ?? "Could not read applications from this Kalibrr tab.");
+  }
+  const summary = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
+  if (!snapshot.jobs.length) {
+    return { summary, message: snapshot.skipped
+      ? "Kalibrr returned no completed applications with enough information to import."
+      : "Kalibrr returned an empty applications list." };
+  }
+  for (let offset = 0; offset < snapshot.jobs.length; offset += 100) {
+    const result = await postPlatformSync({
+      apiUrl, apiKey, token: session.token, path: "/api/sync/kalibrr",
+      body: { jobs: snapshot.jobs.slice(offset, offset + 100) },
+    });
+    summary.created += result.summary.created;
+    summary.updated += result.summary.updated;
+    summary.unchanged += result.summary.unchanged;
+    summary.conflicts.push(...result.summary.conflicts);
+  }
+  return { summary };
 }
 
 function isIndeedMyJobs(url) {
@@ -588,6 +675,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message?.type;
+  if (type === "APPLYTRACK_KALIBRR_SUBMITTED") {
+    if (sender.frameId !== 0 || syncPlatformForUrl(sender.url) !== "Kalibrr" ||
+      !message.job || typeof message.job.jobTitle !== "string") return;
+    (async () => {
+      const label = message.job.jobTitle.slice(0, 200);
+      try {
+        const { apiUrl, apiKey, autoCapture } = await getSettings();
+        if (!autoCapture) {
+          sendResponse({ skipped: true });
+          return;
+        }
+        const session = await requireSession(apiUrl);
+        const result = await postPlatformSync({
+          apiUrl, apiKey, token: session.token, path: "/api/sync/kalibrr",
+          body: { trigger: "auto-capture", jobs: [message.job] },
+        });
+        const changed = result.summary.created || result.summary.updated;
+        await logActivity({ status: changed ? "captured" : "duplicate", platform: "Kalibrr", label });
+        if (changed) notify("Kalibrr application captured", label);
+        sendResponse({ ok: true, result });
+      } catch (err) {
+        const error = String(err.message || err);
+        await logActivity({ status: "error", platform: "Kalibrr", label, error }).catch(() => {});
+        sendResponse({ ok: false, error });
+      }
+    })();
+    return true;
+  }
   if (type === "APPLYTRACK_LINKEDIN_CONFIRM_EXTERNAL") {
     if (sender.frameId !== 0 || !sender.tab?.id || syncPlatformForUrl(sender.url) !== "LinkedIn") return;
     if (linkedInTrackerStage(sender.url) !== "clicked_apply") return;
@@ -624,7 +739,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ platform });
         return;
       }
-      if (!platform) throw new Error("Open a Glints, JobStreet, LinkedIn, or Indeed My jobs tab to sync.");
+      if (!platform) throw new Error("Open a Glints, JobStreet, LinkedIn, Indeed My jobs, or Kalibrr tab to sync.");
       if (platform === "JobStreet") {
         await startJobStreetSync(tab);
         sendResponse({ ok: true, pending: true, platform });
@@ -633,7 +748,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const result = platform === "LinkedIn"
         ? await syncLinkedInApplications(tab)
-        : platform === "Indeed" ? await syncIndeedStatuses(tab) : await syncGlintsApplications();
+        : platform === "Indeed" ? await syncIndeedStatuses(tab)
+        : platform === "Kalibrr" ? await syncKalibrrApplications(tab)
+        : await syncGlintsApplications();
       if (result.message) {
         await logActivity({ status: "synced", platform, label: result.message });
         notify(platform + " sync finished", result.message);
