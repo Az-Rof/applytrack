@@ -34,7 +34,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const body = await request.json();
 
     // Dedicated status transition payload
-    if (body && typeof body.status === "string" && Object.keys(body).length <= 2) {
+    if (body && typeof body.status === "string" && Object.keys(body).every((key) => key === "status" || key === "note")) {
       const { status, note } = changeStatusSchema.parse(body);
       const updated = await changeStatus(user.id, id, status, note);
       if (!updated) return fail("Not found", 404);
@@ -45,6 +45,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const updated = await updateApplication(user.id, id, {
       ...input,
       location: input.location || null,
+      companyLocation: input.companyLocation === undefined ? undefined : input.companyLocation || null,
       jobUrl: input.jobUrl || null,
       employmentType: input.employmentType || null,
       salary: input.salary || null,

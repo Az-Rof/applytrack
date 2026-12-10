@@ -12,6 +12,8 @@ const schema = z.object({
     jobTitle: z.string().trim().min(1).max(200),
     companyName: z.string().trim().min(1).max(200),
     location: z.string().trim().max(200).optional(),
+    appliedAt: z.iso.datetime({ offset: true }).optional(),
+    appliedAtApproximate: z.boolean().optional(),
   })).max(100),
 });
 
@@ -33,7 +35,10 @@ export async function POST(request: Request) {
       jobTitle: job.jobTitle,
       companyName: job.companyName,
       location: job.location,
-      appliedAt: syncedAt,
+      appliedAt: stage === "applied" && job.appliedAt ? new Date(job.appliedAt) : syncedAt,
+      appliedAtPrecision: stage === "applied" && job.appliedAt
+        ? job.appliedAtApproximate ? "APPROXIMATE" : "EXACT"
+        : "UNKNOWN",
       platformStatus: stage === "clicked_apply" ? "CLICKED_APPLY" : "APPLIED",
     }));
     return ok({ summary: await syncApplications(user.id, candidates) });

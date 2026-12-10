@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, Pencil } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getApplication } from "@/lib/services/applications";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { formatAppliedDate, getAppliedDatePrecision } from "@/lib/application-dates";
 import { JobFlagBadges } from "@/components/ui/job-flag-badge";
 import {
   DeleteButton,
@@ -62,7 +63,9 @@ export default async function ApplicationDetailPage({
               {app.location ? ` · ${app.location}` : ""}
             </p>
             <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
-              {app.status === "SAVED" ? "Saved for later" : `Applied ${formatDateTime(app.appliedAt)}`}
+              {app.status === "SAVED" ? "Saved for later" : app.status === "CLICKED_APPLY"
+                ? "Apply clicked"
+                : formatAppliedDate(app.appliedAt, getAppliedDatePrecision(app))}
             </p>
           </div>
 
@@ -108,6 +111,8 @@ export default async function ApplicationDetailPage({
           <Meta label="Employment" value={app.employmentType ?? "—"} />
           <Meta label="Salary" value={app.salary ?? "—"} />
           <Meta label="Last change" value={formatDateTime(app.lastStatusChangeAt)} />
+          {app.companyLocation && <Meta label="Company location" value={app.companyLocation} />}
+          {app.platformObservedAt && <Meta label="Platform status observed" value={formatDateTime(app.platformObservedAt)} />}
           <Meta
             label="Job URL"
             value={

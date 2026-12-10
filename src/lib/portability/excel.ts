@@ -9,19 +9,33 @@ export const MAX_IMPORT_ROWS = 20_000;
 const MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 1_000;
 export const EXCEL_COLUMNS = [
-  "jobTitle", "companyName", "platform", "location", "jobUrl", "employmentType",
-  "salary", "appliedAt", "status", "notes",
+  "jobTitle", "companyName", "platform", "status", "appliedAt", "location",
+  "companyLocation", "employmentType", "salary", "jobUrl", "notes", "jobClosed",
+  "jobFlag", "archived", "appliedAtApproximate", "id",
 ] as const;
+const importColumns = [...EXCEL_COLUMNS, "appliedAtPrecision"] as const;
 
 const statusValues = Object.keys(STATUS_LABEL);
-const rowSchema = createApplicationSchema;
+const rowSchema = createApplicationSchema.extend({
+  appliedAtPrecision: z.enum(["EXACT", "APPROXIMATE", "UNKNOWN"]).optional(),
+  archived: z.boolean().optional(),
+  jobClosed: z.boolean().optional(),
+  jobFlag: z.string().trim().max(200).optional(),
+  id: z.string().trim().max(200).optional(),
+}).refine(
+  (row) => row.appliedAtPrecision !== "APPROXIMATE" || Boolean(row.appliedAt),
+  { path: ["appliedAt"], message: "An approximate date requires an applied date." },
+);
 const columnLabels = {
   jobTitle: "Job Title", companyName: "Company", platform: "Platform",
   location: "Location", jobUrl: "Job URL", employmentType: "Employment Type",
   salary: "Salary", appliedAt: "Applied Date", status: "Status", notes: "Notes",
+  appliedAtPrecision: "Date Precision",
+  companyLocation: "Company Location", jobClosed: "Job Closed", jobFlag: "Job Flag",
+  archived: "Archived", appliedAtApproximate: "Date Approximate", id: "Application ID",
 };
 const columnKey = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
-const headerColumns = new Map(EXCEL_COLUMNS.flatMap((key) =>
+const headerColumns = new Map(importColumns.flatMap((key) =>
   [[columnKey(key), key], [columnKey(columnLabels[key]), key]] as const,
 ));
 
@@ -47,6 +61,15 @@ function dateValue(value: unknown): unknown {
     return Number.isFinite(parsed.getTime()) ? parsed : value;
   }
   return value;
+}
+
+function boolValue(value: unknown) {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (typeof value === "boolean") return value;
+  const key = String(value).trim().toLowerCase();
+  if (["true", "yes", "1"].includes(key)) return true;
+  if (["false", "no", "0"].includes(key)) return false;
+  throw new Error("Use Yes or No for boolean columns.");
 }
 
 export type ImportRow = { rowNumber: number; data?: z.infer<typeof rowSchema>; error?: string };
@@ -108,7 +131,7 @@ export async function parseWorkbook(buffer: Buffer): Promise<ImportRow[]> {
   if (!sheet) throw new Error("The workbook has no worksheet.");
   if (sheet.rowCount > MAX_IMPORT_ROWS + 1) throw new Error(`Choose a workbook with up to ${MAX_IMPORT_ROWS.toLocaleString()} applications.`);
   const header = sheet.getRow(1);
-  const positions = new Map<typeof EXCEL_COLUMNS[number], number>();
+  const positions = new Map<typeof importColumns[number], number>();
   header.eachCell((cell, number) => {
     const name = typeof cell.value === "string" ? headerColumns.get(columnKey(cell.value)) : undefined;
     if (name && !positions.has(name)) positions.set(name, number);
@@ -122,12 +145,16 @@ export async function parseWorkbook(buffer: Buffer): Promise<ImportRow[]> {
     if (!row.hasValues) continue;
     try {
       const values: Record<string, unknown> = {};
-      for (const name of EXCEL_COLUMNS) {
+      for (const name of importColumns) {
         const column = positions.get(name);
         if (!column) continue;
         let value = scalar(row.getCell(column).value as ExcelJS.CellValue);
-        if ((name === "appliedAt" || name === "status") && typeof value === "string" && !value.trim()) continue;
+        if ((name === "appliedAt" || name === "status" || name === "appliedAtPrecision") &&
+          typeof value === "string" && !value.trim()) continue;
         if (name === "appliedAt") value = dateValue(value);
+        if (name === "archived" || name === "jobClosed" || name === "appliedAtApproximate") {
+          value = boolValue(typeof value === "string" ? value.trim() : value);
+        }
         if (typeof value === "string" && value.length > (name === "notes" ? 5000 : 2000)) {
           throw new Error(`${name} is too long.`);
         }
@@ -143,6 +170,10 @@ export async function parseWorkbook(buffer: Buffer): Promise<ImportRow[]> {
       if (status && typeof status === "string") {
         const normalized = status.trim().toUpperCase().replace(/[\s-]+/g, "_");
         if (statusValues.includes(normalized)) values.status = normalized;
+      }
+      if (!values.appliedAtPrecision) {
+        if (values.appliedAtApproximate === true) values.appliedAtPrecision = "APPROXIMATE";
+        else if (!values.appliedAt && values.status !== "SAVED") values.appliedAtPrecision = "UNKNOWN";
       }
       const parsed = rowSchema.safeParse(values);
       if (!parsed.success) {
@@ -164,13 +195,12 @@ export async function buildTemplate() {
   sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
   sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1D4ED8" } };
   sheet.views = [{ state: "frozen", ySplit: 1 }];
-  const widths = [28, 24, 18, 22, 48, 18, 20, 16, 20, 40];
-  sheet.columns = EXCEL_COLUMNS.map((key, index) => ({ key, width: widths[index] }));
+  sheet.columns = EXCEL_COLUMNS.map((key) => ({ key, width: key === "jobUrl" ? 48 : key === "notes" ? 40 : 22 }));
   const help = workbook.addWorksheet("Instructions");
   help.addRows([
     ["ApplyTrack Excel import template"],
     ["Required columns: Job Title, Company, Platform."],
-    ["Optional columns: Location, Job URL, Employment Type, Salary, Applied Date, Status, Notes."],
+    ["Location and Company Location are separate. Date Approximate, Job Closed, and Archived accept Yes or No."],
     [`Status values: ${statusValues.join(", ")}`],
     ["Dates can be Excel dates or ISO date strings. Invalid rows are skipped; duplicates are reported."],
   ]);
@@ -183,7 +213,8 @@ export async function buildExport(applications: Array<Record<string, unknown>>) 
   const sheet = workbook.addWorksheet("Applications");
   sheet.addRow(EXCEL_COLUMNS.map((key) => columnLabels[key]));
   for (const app of applications) sheet.addRow(EXCEL_COLUMNS.map((key) => {
-    if (key === "appliedAt" && app.status === "SAVED") return "";
+    if (key === "appliedAt" && (app.status === "SAVED" || app.appliedAtPrecision === "UNKNOWN")) return "";
+    if (key === "appliedAtApproximate") return app.appliedAtPrecision === "APPROXIMATE";
     return key === "appliedAt" && app.appliedAt instanceof Date ? app.appliedAt.toISOString() : (app[key] ?? "");
   }));
   sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };

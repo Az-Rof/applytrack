@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeUrl } from "@/lib/services/applications";
 import { MAX_IMPORT_BYTES, parseWorkbook, type ImportRow } from "@/lib/portability/excel";
 import type { Application, Prisma } from "@prisma/client";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -37,17 +38,26 @@ function fingerprint(row: Pick<Application, "jobTitle" | "companyName" | "platfo
 async function reviewRows(client: Prisma.TransactionClient, userId: string, rows: ImportRow[], now: Date) {
   const existing = await client.application.findMany({
     where: { userId },
-    select: { jobUrl: true, jobTitle: true, companyName: true, platform: true, appliedAt: true, status: true },
+    select: {
+      id: true, jobUrl: true, jobTitle: true, companyName: true, platform: true, appliedAt: true,
+      status: true, source: true, externalId: true, appliedAtPrecision: true,
+    },
   });
+  const ids = new Set(existing.map((row) => row.id));
   const urls = new Set(existing.map((row) => normalizeUrl(row.jobUrl)).filter(Boolean));
-  const fingerprints = new Set(existing.map((row) => fingerprint(row, row.status === "SAVED" ? null : row.appliedAt)));
+  const fingerprints = new Set(existing.map((row) => fingerprint(row,
+    row.status === "SAVED" || getAppliedDatePrecision(row) === "UNKNOWN" ? null : row.appliedAt,
+  )));
   return rows.map((row) => {
     if (!row.data) return { rowNumber: row.rowNumber, error: row.error };
     const { data } = row;
     const url = normalizeUrl(data.jobUrl);
-    const day = data.status === "SAVED" ? null : data.appliedAt ?? now;
+    const day = data.status === "SAVED" || data.appliedAtPrecision === "UNKNOWN" ? null : data.appliedAt ?? now;
     const key = fingerprint(data, day);
-    if (url ? urls.has(url) : fingerprints.has(key)) return { rowNumber: row.rowNumber, duplicate: true };
+    if ((data.id && ids.has(data.id)) || (url ? urls.has(url) : fingerprints.has(key))) {
+      return { rowNumber: row.rowNumber, duplicate: true };
+    }
+    if (data.id) ids.add(data.id);
     if (url) urls.add(url);
     fingerprints.add(key);
     return { rowNumber: row.rowNumber, valid: true };
@@ -94,9 +104,10 @@ export async function POST(request: Request) {
       const data: Prisma.ApplicationCreateManyInput[] = rows.flatMap((row, index) => {
         if (!reviewed[index].valid || !row.data) return [];
         const { jobUrl, appliedAt, ...fields } = row.data;
+        delete fields.id;
         return [{
           ...fields, jobUrl: normalizeUrl(jobUrl), appliedAt: appliedAt ?? now,
-          userId: user.id, source: "IMPORT",
+          userId: user.id, source: "IMPORT", statusManual: false,
         }];
       });
       let imported = 0;

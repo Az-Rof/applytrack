@@ -1,6 +1,8 @@
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { buildExport } from "@/lib/portability/excel";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
+import { hasManualStatus } from "@/lib/services/applications";
 
 export const runtime = "nodejs";
 
@@ -26,11 +28,15 @@ export async function GET(request: Request) {
       applications: applications.map(({ statusHistory, ...app }) => ({
         id: app.id, jobTitle: app.jobTitle, companyName: app.companyName, platform: app.platform,
         status: app.status, source: app.source, location: app.location, jobUrl: app.jobUrl,
+        companyLocation: app.companyLocation, statusManual: hasManualStatus(app),
         employmentType: app.employmentType, salary: app.salary, notes: app.notes,
         externalId: app.externalId, jobClosed: app.jobClosed, jobFlag: app.jobFlag, archived: app.archived,
         appliedAt: app.appliedAt.toISOString(), createdAt: app.createdAt.toISOString(), updatedAt: app.updatedAt.toISOString(),
+        appliedAtUnknown: getAppliedDatePrecision(app) === "UNKNOWN",
+        appliedAtApproximate: getAppliedDatePrecision(app) === "APPROXIMATE",
         jobClosedAt: app.jobClosedAt?.toISOString(), lastFollowUpAt: app.lastFollowUpAt?.toISOString(),
         lastStatusChangeAt: app.lastStatusChangeAt.toISOString(),
+        platformObservedAt: app.platformObservedAt?.toISOString(),
         statusHistory: statusHistory.map((event) => ({
           id: event.id, oldStatus: event.oldStatus, newStatus: event.newStatus,
           changedAt: event.changedAt.toISOString(), note: event.note ?? "",
@@ -49,6 +55,8 @@ export async function GET(request: Request) {
     return download(Buffer.from(JSON.stringify(snapshot, null, 2)), "applytrack-legacy.json", "application/json; charset=utf-8");
   }
   if (format !== "xlsx") return Response.json({ error: "Unsupported export format" }, { status: 400 });
-  const bytes = await buildExport(applications as unknown as Array<Record<string, unknown>>);
+  const bytes = await buildExport(applications.map((app) => ({
+    ...app, appliedAtPrecision: getAppliedDatePrecision(app),
+  })));
   return download(bytes, "applytrack-applications.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 }

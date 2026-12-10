@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { Application } from "@prisma/client";
 import { EMPLOYMENT_TYPES, PLATFORMS, STATUS_LABEL } from "@/lib/status";
 import { useToast } from "@/components/ui/toaster";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
 
 type Props =
   | { mode: "create"; application?: undefined }
@@ -23,6 +24,9 @@ export function ApplicationForm({ mode, application }: Props) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState(application?.status ?? "APPLIED");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const defaultAppliedDate = application && getAppliedDatePrecision(application) === "UNKNOWN"
+    ? ""
+    : toDateInput(application?.appliedAt);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -35,10 +39,13 @@ export function ApplicationForm({ mode, application }: Props) {
       companyName: fd.get("companyName"),
       platform: fd.get("platform"),
       location: fd.get("location"),
+      companyLocation: fd.get("companyLocation"),
       jobUrl: fd.get("jobUrl"),
       employmentType: fd.get("employmentType"),
       salary: fd.get("salary"),
-      appliedAt: fd.get("appliedAt") || undefined,
+      appliedAt: mode === "edit" && fd.get("appliedAt") === defaultAppliedDate
+        ? undefined
+        : fd.get("appliedAt") || undefined,
       status: fd.get("status") || undefined,
       notes: fd.get("notes"),
     };
@@ -120,13 +127,16 @@ export function ApplicationForm({ mode, application }: Props) {
             ))}
           </select>
         </Field>
-        <Field label="Location" error={errors.location}>
+        <Field label="Job location" error={errors.location}>
           <input
             name="location"
             className="input"
             defaultValue={application?.location ?? ""}
             placeholder="Jakarta"
           />
+        </Field>
+        <Field label="Company location" error={errors.companyLocation}>
+          <input name="companyLocation" className="input" defaultValue={application?.companyLocation ?? ""} />
         </Field>
         <Field label="Employment type">
           <select
@@ -155,7 +165,7 @@ export function ApplicationForm({ mode, application }: Props) {
             type="date"
             name="appliedAt"
             className="input"
-            defaultValue={toDateInput(application?.appliedAt)}
+            defaultValue={defaultAppliedDate}
           />
         </Field>}
         <Field label="Status">

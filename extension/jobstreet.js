@@ -9,13 +9,14 @@ function jobStreetPostingId(path) {
 function jobStreetSnapshot() {
   const id = jobStreetPostingId(location.pathname);
   if (!id) return undefined;
-  const { jobTitle, companyName, location: jobLocation, employmentType, salary } = scrapePage();
+  const { jobTitle, companyName, location: jobLocation, companyLocation, employmentType, salary } = scrapePage();
   if (typeof jobTitle !== "string" || !jobTitle.trim() ||
     typeof companyName !== "string" || !companyName.trim()) return undefined;
   return {
     jobTitle: jobTitle.slice(0, 200),
     companyName: companyName.slice(0, 200),
     location: String(jobLocation || "").slice(0, 200),
+    companyLocation,
     employmentType: String(employmentType || "").slice(0, 100),
     salary: String(salary || "").slice(0, 100),
     platform: "JobStreet",

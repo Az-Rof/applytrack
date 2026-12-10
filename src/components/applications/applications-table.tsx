@@ -24,7 +24,9 @@ import {
 import { JobFlagBadges } from "@/components/ui/job-flag-badge";
 import { ApplicationDrawer } from "@/components/applications/application-drawer";
 import { useToast } from "@/components/ui/toaster";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { formatAppliedDate } from "@/lib/application-dates";
+import type { ApplicationDatePrecision } from "@prisma/client";
 import type {
   ApplicationSortField,
   SortDirection,
@@ -38,6 +40,7 @@ export type ApplicationTableRow = {
   location: string | null;
   jobUrl: string | null;
   appliedAt: string;
+  appliedAtPrecision: ApplicationDatePrecision;
   status: ApplicationStatus;
   source: "MANUAL" | "EXTENSION" | "IMPORT";
   jobClosed: boolean;
@@ -569,7 +572,9 @@ export function ApplicationsTable({
                         sortBy === "appliedAt" && "bg-[var(--table-sort-bg)]",
                       )}
                     >
-                      {app.status === "SAVED" ? "—" : formatDate(app.appliedAt)}
+                      {app.status === "SAVED" || app.status === "CLICKED_APPLY"
+                        ? "—"
+                        : formatAppliedDate(app.appliedAt, app.appliedAtPrecision)}
                     </td>
 
                     <td className="hidden px-4 py-3 lg:table-cell">

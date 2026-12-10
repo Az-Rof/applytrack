@@ -1,5 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
+import { knownAppliedDateWhere } from "@/lib/services/applications";
 import {
   INTERVIEW_STAGE_STATUSES,
   OFFER_STAGE_STATUSES,
@@ -26,7 +28,7 @@ export type DashboardMetrics = {
 export async function getMetrics(userId: string): Promise<DashboardMetrics> {
   const apps = await prisma.application.findMany({
     where: { userId, archived: false },
-    select: { status: true, appliedAt: true },
+    select: { status: true, appliedAt: true, appliedAtPrecision: true, platform: true, source: true, externalId: true },
   });
 
   const now = new Date();
@@ -35,6 +37,7 @@ export async function getMetrics(userId: string): Promise<DashboardMetrics> {
 
   // A LinkedIn external-apply click is not proof that an application was sent.
   const submittedApps = apps.filter((a) => isSubmitted(a.status));
+  const datedApps = submittedApps.filter((app) => getAppliedDatePrecision(app) !== "UNKNOWN");
   const total = submittedApps.length;
   const interviews = apps.filter((a) =>
     INTERVIEW_STAGE_STATUSES.includes(a.status),
@@ -56,8 +59,8 @@ export async function getMetrics(userId: string): Promise<DashboardMetrics> {
     activeApplications: submittedApps.filter(
       (a) => !["ACCEPTED", "REJECTED", "WITHDRAWN"].includes(a.status),
     ).length,
-    thisMonthApplications: submittedApps.filter((a) => a.appliedAt >= monthStart).length,
-    lastMonthApplications: submittedApps.filter(
+    thisMonthApplications: datedApps.filter((a) => a.appliedAt >= monthStart).length,
+    lastMonthApplications: datedApps.filter(
       (a) => a.appliedAt >= lastMonthStart && a.appliedAt < monthStart,
     ).length,
   };
@@ -131,6 +134,7 @@ export async function getApplicationsPerMonth(
       userId,
       archived: false,
       status: { notIn: ["SAVED", "CLICKED_APPLY"] },
+      ...knownAppliedDateWhere,
       appliedAt: { gte: start },
     },
     select: { appliedAt: true, status: true },
@@ -238,6 +242,7 @@ export async function getDailyActivity(
       userId,
       archived: false,
       status: { notIn: ["SAVED", "CLICKED_APPLY"] },
+      ...knownAppliedDateWhere,
       appliedAt: { gte: start, lte: today },
     },
     select: { appliedAt: true },

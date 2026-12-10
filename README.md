@@ -109,7 +109,9 @@ attempts one retry within 15 minutes.
 Open **Applications → Import & export** to download an Excel template, preview
 and import new rows, export your current list, or download a JSON file for
 ApplyTrack Local. The JSON file includes readable application data and status
-history. Existing deployments need `npm run db:push` to add the `SAVED` status.
+history. Existing deployments need `npm run db:push` for the new application
+attributes. The workbook uses the same application columns as ApplyTrack Local,
+including Company Location, Date Approximate, Job Closed, Job Flag, and Archived.
 
 On LinkedIn, **Easy Apply** is captured when LinkedIn displays the submission
 confirmation after the user clicks **Submit application**. LinkedIn's
@@ -117,6 +119,9 @@ regular **Apply** button is recorded as **Clicked Apply**, because it may only
 open an employer or ATS page. After submitting the application there, change
 the status to **Applied** in ApplyTrack. Clicked Apply records are excluded
 from submitted-application analytics until their status is updated.
+LinkedIn Job Tracker sync uses the reported application date when available.
+Relative dates are marked approximate, and unknown dates stay out of
+date-based analytics until they are filled in.
 
 On Indeed, automatic capture tracks Smart Apply submissions when Indeed displays
 the submission confirmation. The extension records the job title, company, and

@@ -10,6 +10,7 @@ export const createApplicationSchema = z.object({
   companyName: z.string().trim().min(1, "Company is required").max(200),
   platform: z.string().trim().min(1, "Platform is required").max(100),
   location: z.string().trim().max(200).optional().or(z.literal("")),
+  companyLocation: z.string().trim().max(200).optional().or(z.literal("")),
   jobUrl: z
     .string()
     .trim()
@@ -45,6 +46,7 @@ export const captureSchema = z.object({
   companyName: z.string().trim().max(200).optional(),
   platform: z.string().trim().max(100).optional(),
   location: z.string().trim().max(200).optional(),
+  companyLocation: z.string().trim().max(200).optional(),
   employmentType: z.string().trim().max(100).optional(),
   salary: z.string().trim().max(100).optional(),
   jobUrl: z.url({ protocol: /^https?$/ }).max(2000).optional().or(z.literal("")),

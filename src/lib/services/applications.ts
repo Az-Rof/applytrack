@@ -71,6 +71,16 @@ export type ListFilters = {
   sortDir?: SortDirection;
 };
 
+export const knownAppliedDateWhere: Prisma.ApplicationWhereInput = {
+  OR: [
+    { appliedAtPrecision: { in: ["EXACT", "APPROXIMATE"] } },
+    {
+      appliedAtPrecision: null,
+      OR: [{ platform: { not: "LinkedIn" } }, { source: { not: "IMPORT" } }, { externalId: null }],
+    },
+  ],
+};
+
 export async function listApplications(userId: string, filters: ListFilters = {}) {
   const where: Prisma.ApplicationWhereInput = { userId, archived: false };
 
@@ -85,6 +95,7 @@ export async function listApplications(userId: string, filters: ListFilters = {}
     ];
   }
   if (filters.from || filters.to) {
+    where.AND = [knownAppliedDateWhere];
     where.appliedAt = {
       ...(filters.from ? { gte: new Date(filters.from) } : {}),
       ...(filters.to ? { lte: new Date(`${filters.to}T23:59:59`) } : {}),
@@ -121,20 +132,40 @@ export async function getApplication(userId: string, id: string) {
   });
 }
 
-type ApplicationInput = CreateApplicationInput & { source?: "MANUAL" | "EXTENSION" | "IMPORT" };
+type ApplicationInput = CreateApplicationInput & {
+  source?: "MANUAL" | "EXTENSION" | "IMPORT";
+  platformObservedAt?: Date;
+  externalId?: string;
+};
+
+export function hasManualStatus(application: Pick<Application, "statusManual" | "source" | "status">): boolean {
+  return application.statusManual ?? (application.source === "MANUAL" && application.status !== "SAVED");
+}
+
+export function newerPlatformObservation(observedAt: Date | undefined): Prisma.ApplicationWhereInput {
+  return observedAt ? {
+    OR: [{ platformObservedAt: null }, { platformObservedAt: { lt: observedAt } }],
+  } : {};
+}
+
+function manuallySelectedStatus(previous: ApplicationStatus, next: ApplicationStatus) {
+  return isSubmitted(previous) || next !== "APPLIED";
+}
 
 async function reuseApplication(existing: Application, input: ApplicationInput) {
-  if (existing.status !== "SAVED" || input.source !== "EXTENSION" ||
+  if (existing.status !== "SAVED" || hasManualStatus(existing) || input.source !== "EXTENSION" ||
     input.status !== "APPLIED" || existing.platform !== input.platform) {
     return { application: existing, duplicate: true as const };
   }
   const appliedAt = input.appliedAt ?? new Date();
   try {
     const application = await prisma.application.update({
-      where: { id: existing.id, status: "SAVED" },
+      where: { id: existing.id, status: "SAVED", OR: [{ statusManual: false }, { statusManual: null }] },
       data: {
         status: "APPLIED",
         appliedAt,
+        appliedAtPrecision: "EXACT",
+        ...(existing.companyLocation ? {} : { companyLocation: input.companyLocation || undefined }),
         lastStatusChangeAt: new Date(),
         statusHistory: { create: { oldStatus: "SAVED", newStatus: "APPLIED", note: "Application captured" } },
       },
@@ -149,6 +180,8 @@ async function reuseApplication(existing: Application, input: ApplicationInput) 
 
 export async function createApplication(userId: string, input: ApplicationInput) {
   const normalized = normalizeUrl(input.jobUrl);
+  const status = input.status ?? "APPLIED";
+  const source = input.source ?? "MANUAL";
 
   // Duplicate guard (US-002): same user + same normalized URL.
   if (normalized) {
@@ -168,17 +201,21 @@ export async function createApplication(userId: string, input: ApplicationInput)
         companyName: input.companyName,
         platform: input.platform,
         location: input.location || null,
+        companyLocation: input.companyLocation || null,
         jobUrl: normalized,
         employmentType: input.employmentType || null,
         salary: input.salary || null,
         notes: input.notes || null,
         appliedAt: input.appliedAt ?? new Date(),
-        status: input.status ?? "APPLIED",
-        source: input.source ?? "MANUAL",
+        status,
+        statusManual: source === "MANUAL" && isSubmitted(status) && status !== "APPLIED",
+        platformObservedAt: input.platformObservedAt,
+        externalId: input.externalId,
+        source,
         statusHistory: {
           create: {
             oldStatus: null,
-            newStatus: input.status ?? "APPLIED",
+            newStatus: status,
             note: "Application created",
           },
         },
@@ -204,7 +241,22 @@ export async function updateApplication(
 ) {
   const existing = await prisma.application.findFirst({ where: { id, userId } });
   if (!existing) return null;
-  return prisma.application.update({ where: { id }, data });
+  const status = typeof data.status === "string" ? data.status : undefined;
+  const now = new Date();
+  const submittedNow = status && !isSubmitted(existing.status) && isSubmitted(status) && !data.appliedAt;
+  const statusChange = status && status !== existing.status ? {
+    lastStatusChangeAt: now,
+    statusManual: hasManualStatus(existing) || manuallySelectedStatus(existing.status, status),
+    statusHistory: { create: { oldStatus: existing.status, newStatus: status, changedAt: now } },
+    ...(submittedNow ? { appliedAt: now } : {}),
+  } : {};
+  return prisma.application.update({
+    where: { id, userId, ...(status ? { status: existing.status } : {}) },
+    data: {
+      ...data, ...statusChange,
+      ...(data.appliedAt || submittedNow ? { appliedAtPrecision: "EXACT" } : {}),
+    },
+  });
 }
 
 export async function changeStatus(
@@ -223,8 +275,9 @@ export async function changeStatus(
       where: { id, userId, status: existing.status },
       data: {
         status,
+        statusManual: hasManualStatus(existing) || manuallySelectedStatus(existing.status, status),
         lastStatusChangeAt: now,
-        ...(!isSubmitted(existing.status) && isSubmitted(status) ? { appliedAt: now } : {}),
+        ...(!isSubmitted(existing.status) && isSubmitted(status) ? { appliedAt: now, appliedAtPrecision: "EXACT" } : {}),
         statusHistory: {
           create: { oldStatus: existing.status, newStatus: status, note: note || null, changedAt: now },
         },
@@ -271,8 +324,9 @@ export async function bulkUpdateStatus(
         where: { userId, id: { in: ids }, status: oldStatus },
         data: {
           status,
+          ...(manuallySelectedStatus(oldStatus, status) ? { statusManual: true } : {}),
           lastStatusChangeAt: now,
-          ...(!isSubmitted(oldStatus) && isSubmitted(status) ? { appliedAt: now } : {}),
+          ...(!isSubmitted(oldStatus) && isSubmitted(status) ? { appliedAt: now, appliedAtPrecision: "EXACT" } : {}),
         },
         select: { id: true },
       });

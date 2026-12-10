@@ -2,7 +2,7 @@ import { z } from "zod";
 import { extensionApiKeyError, getUserForRequest } from "@/lib/auth";
 import { fail, handleError, ok } from "@/lib/api";
 import { prisma } from "@/lib/prisma";
-import { createApplication } from "@/lib/services/applications";
+import { createApplication, hasManualStatus, newerPlatformObservation } from "@/lib/services/applications";
 import type { ApplicationStatus } from "@/lib/status";
 
 const inputSchema = z.object({
@@ -14,6 +14,7 @@ const inputSchema = z.object({
   explicitReset: z.boolean().optional(),
   confirmedAt: z.number().int().positive().max(8.64e15).optional(),
   location: z.string().trim().max(200).optional(),
+  companyLocation: z.string().trim().max(200).optional(),
   appliedAt: z.number().int().positive().max(8.64e15).optional(),
 }).refine((value) => value.jobKey || (value.status !== "APPLIED" && value.jobTitle && value.companyName), {
   message: "An Indeed job key or a job title and company are required.",
@@ -28,8 +29,12 @@ export async function POST(request: Request) {
 
     const input = inputSchema.parse(await request.json());
     const where = { userId: user.id, platform: "Indeed" };
-    const select = { id: true, jobTitle: true, companyName: true, status: true, jobUrl: true, lastStatusChangeAt: true } as const;
+    const select = {
+      id: true, jobTitle: true, companyName: true, status: true, jobUrl: true, lastStatusChangeAt: true,
+      source: true, statusManual: true, platformObservedAt: true, companyLocation: true, externalId: true,
+    } as const;
     const jobKey = input.jobKey?.toLowerCase();
+    const observedAt = input.confirmedAt !== undefined ? new Date(input.confirmedAt) : undefined;
     const byKey = jobKey ? (await prisma.application.findMany({
       where: { ...where, jobUrl: { contains: jobKey, mode: "insensitive" } },
       select,
@@ -67,6 +72,9 @@ export async function POST(request: Request) {
         jobTitle: input.jobTitle,
         companyName: input.companyName,
         location: input.location,
+        companyLocation: input.companyLocation,
+        externalId: jobKey,
+        platformObservedAt: observedAt,
         jobUrl: `https://www.indeed.com/viewjob?jk=${jobKey}`,
         appliedAt: input.appliedAt ? new Date(input.appliedAt) : undefined,
         status: input.status,
@@ -82,8 +90,21 @@ export async function POST(request: Request) {
 
     const { id, jobTitle, companyName, status: previous } = match;
     const status: ApplicationStatus = input.status;
-    if (previous === status || (previous !== "SAVED" && status === "APPLIED" && (!input.explicitReset ||
-      (input.confirmedAt !== undefined && input.confirmedAt < match.lastStatusChangeAt.getTime())))) {
+    const stale = observedAt && match.platformObservedAt && observedAt <= match.platformObservedAt;
+    const metadata = {
+      ...(!match.companyLocation && input.companyLocation ? { companyLocation: input.companyLocation } : {}),
+      ...(!match.externalId && jobKey ? { externalId: jobKey } : {}),
+    };
+    if (hasManualStatus(match) || stale || previous === status ||
+      (previous !== "SAVED" && status === "APPLIED" && (!input.explicitReset || !observedAt ||
+        observedAt < match.lastStatusChangeAt))) {
+      if (Object.keys(metadata).length) await prisma.application.updateMany({ where: { ...where, id }, data: metadata });
+      if (observedAt && !stale) {
+        await prisma.application.updateMany({
+          where: { ...where, id, ...newerPlatformObservation(observedAt) },
+          data: { platformObservedAt: observedAt },
+        });
+      }
       return ok({ id, jobTitle, companyName, updated: false });
     }
 
@@ -92,11 +113,20 @@ export async function POST(request: Request) {
     // repeated events from writing duplicate history and stale updates.
     const updated = await prisma.$transaction(async (tx) => {
       const result = await tx.application.updateMany({
-        where: { ...where, id, status: previous },
+        where: {
+          ...where, id, status: previous, lastStatusChangeAt: match.lastStatusChangeAt,
+          AND: [{ OR: [{ statusManual: false }, { statusManual: null }] }, newerPlatformObservation(observedAt)],
+        },
         data: {
+          ...metadata,
           status,
+          statusManual: false,
+          platformObservedAt: observedAt,
           lastStatusChangeAt: changedAt,
-          ...(previous === "SAVED" ? { appliedAt: input.appliedAt ? new Date(input.appliedAt) : changedAt } : {}),
+          ...(previous === "SAVED" ? {
+            appliedAt: input.appliedAt ? new Date(input.appliedAt) : changedAt,
+            appliedAtPrecision: input.appliedAt ? "EXACT" : "UNKNOWN",
+          } : {}),
         },
       });
       if (!result.count) return false;

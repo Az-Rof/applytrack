@@ -17,6 +17,8 @@ import {
   type ApplicationStatus,
 } from "@/lib/status";
 import { formatDateTime } from "@/lib/utils";
+import { formatAppliedDate, getAppliedDatePrecision } from "@/lib/application-dates";
+import type { ApplicationDatePrecision } from "@prisma/client";
 import { useToast } from "@/components/ui/toaster";
 
 export type DrawerApplicationDetail = {
@@ -25,10 +27,13 @@ export type DrawerApplicationDetail = {
   companyName: string;
   platform: string;
   location: string | null;
+  companyLocation: string | null;
   jobUrl: string | null;
   employmentType: string | null;
   salary: string | null;
   appliedAt: string;
+  appliedAtPrecision: ApplicationDatePrecision | null;
+  externalId: string | null;
   status: ApplicationStatus;
   notes: string | null;
   source: "MANUAL" | "EXTENSION" | "IMPORT";
@@ -208,7 +213,9 @@ export function ApplicationDrawer({
                   {detail.location ? ` · ${detail.location}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
-                  {detail.status === "SAVED" ? "Saved for later" : `Applied ${formatDateTime(detail.appliedAt)}`}
+                  {detail.status === "SAVED" ? "Saved for later" : detail.status === "CLICKED_APPLY"
+                    ? "Apply clicked"
+                    : formatAppliedDate(detail.appliedAt, getAppliedDatePrecision(detail))}
                 </p>
               </div>
 
@@ -256,6 +263,12 @@ export function ApplicationDrawer({
 
               {/* Metadata */}
               <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 text-xs dark:border-white/10 dark:bg-white/[0.03]">
+                {detail.companyLocation && (
+                  <div>
+                    <dt className="font-semibold text-slate-400 dark:text-zinc-500">Company location</dt>
+                    <dd className="mt-0.5 font-medium text-[#1C1C1C] dark:text-zinc-200">{detail.companyLocation}</dd>
+                  </div>
+                )}
                 <div>
                   <dt className="font-semibold text-slate-400 dark:text-zinc-500">
                     Employment

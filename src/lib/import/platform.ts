@@ -8,6 +8,7 @@
  */
 
 import type { ApplicationStatus } from "@/lib/status";
+import type { ApplicationDatePrecision } from "@prisma/client";
 
 export type PlatformName = "Glints" | "JobStreet" | "LinkedIn" | "Kalibrr";
 
@@ -28,11 +29,14 @@ export type PlatformApplicationCandidate = {
   /** Job/posting ID on the platform — key for canonical URL + matching. */
   jobExternalId: string;
   appliedAt: Date;
+  observedAt?: Date;
+  appliedAtPrecision?: ApplicationDatePrecision;
   /** Latest raw platform status, e.g. "NEW" | "IN_REVIEW" | "NotSuitable". */
   platformStatus: string;
   jobTitle: string;
   companyName: string;
   location?: string;
+  companyLocation?: string;
   employmentType?: string;
   salary?: string;
   notes?: string;

@@ -3,12 +3,14 @@ import "server-only";
 import { Prisma, type Application } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isSubmitted, type ApplicationStatus } from "@/lib/status";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
 import {
   mapPlatformStatus,
   type PlatformApplicationCandidate,
   type PlatformStatusEvent,
 } from "@/lib/import/platform";
 import { isAutomaticStatusNote } from "@/lib/services/auto-reject";
+import { hasManualStatus, newerPlatformObservation } from "@/lib/services/applications";
 import { linkedInJobId } from "@/lib/import/linkedin";
 import { kalibrrJobId } from "@/lib/import/kalibrr";
 import { glintsJobId } from "@/lib/import/glints";
@@ -181,12 +183,16 @@ async function createImportedApplication(
       companyName: candidate.companyName.slice(0, 200),
       platform: candidate.platform,
       location: candidate.location?.slice(0, 200) ?? null,
+      companyLocation: candidate.companyLocation?.slice(0, 200) ?? null,
       jobUrl: candidate.jobUrl,
       employmentType: candidate.employmentType ?? null,
       salary: candidate.salary ?? null,
       notes: candidate.notes || null,
       appliedAt: candidate.appliedAt,
+      appliedAtPrecision: candidate.appliedAtPrecision,
       status: last.newStatus,
+      statusManual: false,
+      platformObservedAt: platformObservation(candidate, last),
       source,
       externalId: candidate.platform === "Glints" && candidate.externalId === candidate.jobExternalId
         ? null
@@ -209,6 +215,11 @@ async function createImportedApplication(
 
 type UpdateOutcome = { changed: boolean; conflict?: SyncConflict };
 
+function platformObservation(candidate: PlatformApplicationCandidate, last: HistoryStep) {
+  const observed = candidate.observedAt ?? (candidate.timeline?.length ? last.at : undefined);
+  return observed && Number.isFinite(observed.getTime()) ? observed : undefined;
+}
+
 /**
  * Refresh an already-known application.
  *
@@ -226,9 +237,46 @@ async function updateExistingApplication(
   const last = steps[steps.length - 1];
   const targetStatus = last.newStatus;
   const statusDiffers = existing.status !== targetStatus;
+  const observedAt = platformObservation(candidate, last);
+  const stale = observedAt && existing.platformObservedAt && observedAt <= existing.platformObservedAt;
+  const statusWhere = {
+    id: existing.id, status: existing.status, lastStatusChangeAt: existing.lastStatusChangeAt,
+    AND: [{ OR: [{ statusManual: false }, { statusManual: null }] }, newerPlatformObservation(observedAt)],
+  };
 
   let changed = false;
   const data: Prisma.ApplicationUpdateInput = {};
+  async function keepStatus(conflict?: SyncConflict) {
+    if (Object.keys(data).length) await prisma.application.update({ where: { id: existing.id }, data });
+    if (observedAt && !stale) {
+      const observation = await prisma.application.updateMany({
+        where: { id: existing.id, ...newerPlatformObservation(observedAt) },
+        data: { platformObservedAt: observedAt },
+      });
+      changed ||= observation.count > 0;
+    }
+    return { changed, conflict };
+  }
+
+  if (candidate.platform === "LinkedIn" && targetStatus === "APPLIED" && isSubmitted(existing.status)) {
+    const precision = candidate.appliedAtPrecision;
+    const previous = getAppliedDatePrecision(existing);
+    if (precision && precision !== "UNKNOWN" &&
+      (previous === "UNKNOWN" || (previous === "APPROXIMATE" && precision === "EXACT"))) {
+      const date = await prisma.application.updateMany({
+        where: {
+          id: existing.id,
+          status: { notIn: ["SAVED", "CLICKED_APPLY"] },
+          OR: [
+            { appliedAtPrecision: { in: precision === "EXACT" ? ["UNKNOWN", "APPROXIMATE"] : ["UNKNOWN"] } },
+            { appliedAtPrecision: null, source: "IMPORT", externalId: { not: null } },
+          ],
+        },
+        data: { appliedAt: candidate.appliedAt, appliedAtPrecision: precision },
+      });
+      changed = date.count > 0;
+    }
+  }
 
   if (candidate.platform === "Kalibrr" && source === "EXTENSION" &&
     existing.source === "IMPORT" && existing.appliedAt.getTime() === candidate.appliedAt.getTime()) {
@@ -262,6 +310,10 @@ async function updateExistingApplication(
   // Fill gaps; never overwrite user-provided values with candidates' values.
   if (!existing.location && candidate.location) {
     data.location = candidate.location.slice(0, 200);
+    changed = true;
+  }
+  if (!existing.companyLocation && candidate.companyLocation) {
+    data.companyLocation = candidate.companyLocation.slice(0, 200);
     changed = true;
   }
   if (!existing.employmentType && candidate.employmentType) {
@@ -307,13 +359,19 @@ async function updateExistingApplication(
     changed = true;
   }
 
-  // Status agrees with Glints: persist any gap-fills and stop.
-  if (!statusDiffers) {
-    if (changed) {
-      await prisma.application.update({ where: { id: existing.id }, data });
-    }
-    return { changed };
-  }
+  if (!statusDiffers) return keepStatus();
+
+  if (hasManualStatus(existing)) return keepStatus({
+    externalId: candidate.externalId,
+    platform: candidate.platform,
+    jobTitle: candidate.jobTitle,
+    companyName: candidate.companyName,
+    platformStatus: candidate.platformStatus,
+    localStatus: existing.status,
+    reason: "manual",
+  });
+
+  if (stale) return keepStatus();
 
   // Saving a posting and clicking Apply are both pre-submission states.
   // Only a confirmed submission can advance a saved posting.
@@ -321,9 +379,11 @@ async function updateExistingApplication(
     try {
       const changedAt = new Date(Math.max(last.at.getTime(), existing.lastStatusChangeAt.getTime()));
       await prisma.application.update({
-        where: { id: existing.id, status: "SAVED" },
+        where: statusWhere,
         data: {
-          ...data, status: targetStatus, appliedAt: candidate.appliedAt, lastStatusChangeAt: changedAt,
+          ...data, status: targetStatus, appliedAt: candidate.appliedAt,
+          appliedAtPrecision: candidate.appliedAtPrecision ?? "EXACT", lastStatusChangeAt: changedAt,
+          statusManual: false, platformObservedAt: observedAt,
           statusHistory: {
             create: { oldStatus: "SAVED", newStatus: targetStatus, note: last.note, changedAt },
           },
@@ -336,59 +396,40 @@ async function updateExistingApplication(
     }
   }
   if (targetStatus === "SAVED" || existing.status === "SAVED") {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return { changed };
-  }
-
-  // Capture/sync on these two platforms must never replace a user's manual
-  // status, including the LinkedIn CLICKED_APPLY promotion special case.
-  if ((candidate.platform === "LinkedIn" || candidate.platform === "Glints") && existing.source === "MANUAL") {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return {
-      changed,
-      conflict: {
-        externalId: candidate.externalId,
-        platform: candidate.platform,
-        jobTitle: candidate.jobTitle,
-        companyName: candidate.companyName,
-        platformStatus: candidate.platformStatus,
-        localStatus: existing.status,
-        reason: "manual",
-      },
-    };
+    return keepStatus();
   }
 
   // A live capture proves an interaction occurred, but does not carry the
   // platform's authoritative lifecycle timeline. Keep any known row's status.
   if (preserveExistingStatus) {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return { changed };
+    return keepStatus();
   }
 
   // The list has no verified status-change timestamp. A basic completion
   // entry must not reset an application that has already progressed.
   if (candidate.platform === "Kalibrr" &&
     (targetStatus === "APPLIED" || ["OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN"].includes(existing.status))) {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return { changed };
+    return keepStatus();
   }
 
   // LinkedIn's Applied tab confirms submission only. It cannot tell us
   // whether the application has since progressed in ApplyTrack.
   if (candidate.platform === "LinkedIn") {
     if (targetStatus !== "APPLIED" || existing.status !== "CLICKED_APPLY") {
-      if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-      return { changed };
+      return keepStatus();
     }
     const updatedAt = new Date(Math.max(last.at.getTime(), existing.lastStatusChangeAt.getTime()));
     try {
       await prisma.application.update({
-        where: { id: existing.id, status: "CLICKED_APPLY" },
+        where: statusWhere,
         data: {
           ...data,
           status: "APPLIED",
           appliedAt: candidate.appliedAt,
+          appliedAtPrecision: candidate.appliedAtPrecision ?? "EXACT",
           lastStatusChangeAt: updatedAt,
+          statusManual: false,
+          platformObservedAt: observedAt,
           statusHistory: {
             create: {
               oldStatus: "CLICKED_APPLY",
@@ -408,31 +449,13 @@ async function updateExistingApplication(
     }
   }
 
-  // Preserve historical behavior for other platforms.
-  if (existing.source === "MANUAL") {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return {
-      changed,
-      conflict: {
-        externalId: candidate.externalId, platform: candidate.platform,
-        jobTitle: candidate.jobTitle, companyName: candidate.companyName,
-        platformStatus: candidate.platformStatus, localStatus: existing.status, reason: "manual",
-      },
-    };
-  }
-
   // Only a newer platform event can replace the result of the automatic rule.
   const latestHistory = existing.statusHistory[0];
   const automaticStatusIsNewer = latestHistory &&
     isAutomaticStatusNote(latestHistory.note) &&
     last.at <= latestHistory.changedAt;
   if (automaticStatusIsNewer) {
-    if (changed) {
-      await prisma.application.update({ where: { id: existing.id }, data });
-    }
-    return {
-      changed,
-      conflict: {
+    return keepStatus({
         externalId: candidate.externalId,
         platform: candidate.platform,
         jobTitle: candidate.jobTitle,
@@ -440,23 +463,22 @@ async function updateExistingApplication(
         platformStatus: candidate.platformStatus,
         localStatus: existing.status,
         reason: "auto-reject",
-      },
-    };
+    });
   }
 
   if (candidate.platform === "JobStreet" && last.at <= existing.lastStatusChangeAt) {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return { changed };
+    return keepStatus();
   }
 
   // A baseline Glints NEW/APPLIED observation does not prove a progressed
   // local application moved backwards on the platform.
   if (candidate.platform === "Glints" && targetStatus === "APPLIED") {
-    if (changed) await prisma.application.update({ where: { id: existing.id }, data });
-    return { changed };
+    return keepStatus();
   }
 
   data.status = targetStatus;
+  data.statusManual = false;
+  data.platformObservedAt = observedAt;
   // Never move lastStatusChangeAt backwards relative to local events.
   data.lastStatusChangeAt =
     last.at > existing.lastStatusChangeAt ? last.at : existing.lastStatusChangeAt;
@@ -464,9 +486,6 @@ async function updateExistingApplication(
   const historyAt = data.lastStatusChangeAt as Date;
 
   try {
-    const statusWhere = candidate.platform === "Glints"
-      ? { id: existing.id, status: existing.status }
-      : { id: existing.id };
     await prisma.$transaction([
       prisma.application.update({ where: statusWhere, data }),
       prisma.statusHistory.create({

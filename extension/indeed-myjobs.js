@@ -37,12 +37,12 @@
   const jobKeyPattern = /^[a-f0-9]{16}$/i;
   const statusFor = (row) => row.explicitReset === true && row.status === "APPLIED"
     ? "APPLIED" : reportedStatus.get(row.status);
-  function syncFields(row) {
+  function syncFields(row, status) {
     const verified = row.isSubmitted === true && row.jobTitle && row.companyName;
     return {
       jobKey: row.jobKey,
       explicitReset: row.explicitReset === true,
-      ...(row.explicitReset === true && Number.isFinite(row.timestamp) && row.timestamp > 0
+      ...(status && status === statusFor(row) && Number.isFinite(row.timestamp) && row.timestamp > 0
         ? { confirmedAt: row.timestamp } : {}),
       ...(verified ? {
         importMissing: true,
@@ -148,7 +148,7 @@
       const confirmed = { ...knownJob, ...row };
       confirmedUpdates.set(row.jobKey, confirmed);
       const status = statusFor(row);
-      if (status) submitStatus(syncFields(confirmed), status);
+      if (status) submitStatus(syncFields(confirmed, status), status);
       return;
     }
     if (event.data?.type !== "applytrack:indeed-myjobs" || !Array.isArray(event.data.jobs)) return;
@@ -163,7 +163,7 @@
       const status = statusFor(row);
       if (!status) continue;
       if (previous.has(row.jobKey) && previous.get(row.jobKey) !== status) {
-        submitStatus(syncFields(row), status);
+        submitStatus(syncFields(row, status), status);
       }
     }
   });
@@ -190,7 +190,7 @@
       const baseline = !status && row.status === "APPLIED" && row.isSubmitted === true;
       if (!status && !baseline) return [];
       return [{
-        ...syncFields(row),
+        ...syncFields(row, status),
         status: status ?? "APPLIED",
       }];
     });

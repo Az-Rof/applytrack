@@ -116,6 +116,10 @@ function fromJsonLd() {
                 ? node.jobLocation[0]?.address?.addressLocality
                 : "") ??
               "",
+            companyLocation: [
+              node.hiringOrganization?.address?.addressLocality,
+              node.hiringOrganization?.address?.addressRegion,
+            ].filter((part) => typeof part === "string" && part.trim()).join(", ").slice(0, 200),
             employmentType: Array.isArray(node.employmentType)
               ? node.employmentType[0]
               : node.employmentType ?? "",
@@ -241,6 +245,7 @@ function scrapePage() {
     companyName,
     platform,
     location: jsonLd.location || firstText(["[data-automation='job-detail-location']", ".location"]),
+    companyLocation: jsonLd.companyLocation || undefined,
     employmentType: jsonLd.employmentType || findEmploymentType(),
     salary: jsonLd.salary || findSalaryText(),
     jobUrl: canonical,
@@ -517,6 +522,7 @@ if (capturePlatform === "Glints") {
         jobTitle: application.jobTitle || snapshot?.jobTitle,
         companyName: application.companyName || snapshot?.companyName,
         location: snapshot?.location,
+        companyLocation: snapshot?.companyLocation,
         employmentType: snapshot?.employmentType,
         salary: snapshot?.salary,
       },

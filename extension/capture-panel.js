@@ -1,7 +1,7 @@
 const form = document.getElementById("job");
 const readTab = document.getElementById("read-tab");
 const feedback = document.getElementById("feedback");
-const fields = ["jobTitle", "companyName", "platform", "location", "employmentType", "salary", "jobUrl"];
+const fields = ["jobTitle", "companyName", "platform", "location", "companyLocation", "employmentType", "salary", "jobUrl"];
 const buttons = [...form.querySelectorAll("button[type='submit']")];
 
 async function readActiveTab() {

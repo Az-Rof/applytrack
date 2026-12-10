@@ -188,10 +188,11 @@ function detailInclude() {
   );
 }
 
-async function glintsGetJson(path) {
+async function glintsGetJson(path, signal) {
   const res = await fetch(GLINTS_ORIGIN + path, {
     credentials: "include",
     headers: { Accept: "application/json, text/plain, */*" },
+    signal,
   });
   if (res.status === 401) {
     throw new Error("Glints session expired — open glints.com and log in");
@@ -239,7 +240,7 @@ async function pullGlintsPayloads() {
 
   const companies = [];
   const attributes = encodeURIComponent(
-    JSON.stringify(["id", "name", "brandName", "logo"]),
+    JSON.stringify(["id", "name", "brandName", "logo", "LocationId"]),
   );
   const companyChunk = [];
   for (const id of companyIds) {
@@ -328,7 +329,75 @@ async function syncGlintsApplications() {
   });
 }
 
-async function captureConfirmedGlints(application, senderUrl) {
+async function readConfirmedGlintsPayload(id, jobId, appliedAt) {
+  const path = `/api/me/applications/${id}?includeApplicationStatusTracking=true&include=${detailInclude()}`;
+  let row;
+  let job;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await glintsGetJson(path, AbortSignal.timeout(5_000)).catch(() => null);
+    const candidate = response?.data;
+    const posting = candidate?.job ?? candidate?.links?.job;
+    const createdAt = Date.parse(candidate?.createdAt);
+    if (String(candidate?.id).toLowerCase() === id && String(posting?.id).toLowerCase() === jobId &&
+      Number.isFinite(createdAt) && Math.abs(createdAt - appliedAt) <= 5 * 60_000) {
+      row = candidate;
+      job = posting;
+      break;
+    }
+    if (attempt < 2) await sleep(250 * (attempt + 1));
+  }
+
+  const companies = [];
+  const inline = job?.company ?? job?.links?.company;
+  const companyId = job?.CompanyId ?? inline?.id;
+  if (typeof companyId === "string" && UUID_RE.test(companyId)) {
+    const attributes = encodeURIComponent(JSON.stringify(["id", "name", "brandName", "logo", "LocationId"]));
+    const where = encodeURIComponent(JSON.stringify({ id: { $in: [companyId] } }));
+    const response = await glintsGetJson(
+      `/api/companies?includeHierarchicalLocation=true&attributes=${attributes}&where=${where}`,
+      AbortSignal.timeout(5_000),
+    ).catch(() => null);
+    if (response) companies.push(response);
+  }
+
+  const knownCompany = (company) => [company?.brandName, company?.name, company?.displayName]
+    .find((value) => typeof value === "string" && value.trim())?.trim();
+  const companyRows = companies.flatMap((response) => Array.isArray(response?.data) ? response.data : []);
+  const company = knownCompany(inline)
+    ? inline
+    : companyRows.find((entry) => entry?.id === companyId && knownCompany(entry));
+  function payloadFor(posting, organization, name) {
+    return {
+      list: [{
+        id, status: row?.status ?? "NEW",
+        createdAt: row?.createdAt ?? new Date(appliedAt).toISOString(),
+        applicationStatusTracking: row?.applicationStatusTracking,
+        job: { ...posting, company: { ...organization, name } },
+      }],
+      companies,
+    };
+  }
+  if (job?.title && company) {
+    return payloadFor(job, company, knownCompany(company));
+  }
+
+  // For fresh recommendations the confirmed job can be ready before the
+  // application's expanded record or company data is available.
+  const signal = AbortSignal.timeout(3_000);
+  for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+    const response = await glintsGetJson(`/api/v2/job/${jobId}`, signal).catch(() => null);
+    const posting = response?.data;
+    const company = posting?.company ?? posting?.links?.company;
+    const name = knownCompany(company);
+    if (String(posting?.id).toLowerCase() === jobId && posting?.isApplied === true && posting.title && name) {
+      return payloadFor(posting, company, name);
+    }
+    if (attempt < 2) await sleep(250 * (attempt + 1));
+  }
+  return null;
+}
+
+async function captureConfirmedGlints(application) {
   const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   if (typeof application?.id !== "string" || typeof application?.jobId !== "string" ||
     !uuid.test(application.id) || !uuid.test(application.jobId) ||
@@ -349,6 +418,7 @@ async function captureConfirmedGlints(application, senderUrl) {
       jobTitle, companyName, jobUrl: `https://glints.com/id/jobs/${jobId}`,
       appliedAt: new Date(appliedAt).toISOString(),
       location: clean(application.location, 200),
+      companyLocation: clean(application.companyLocation, 200),
       employmentType: clean(application.employmentType, 100),
       salary: clean(application.salary, 100),
     });
@@ -363,31 +433,15 @@ async function captureConfirmedGlints(application, senderUrl) {
   // Recommendation rows may omit the job or company. Look up only the newly
   // submitted application, with the existing Glints session in this browser.
   const session = await requireSession(apiUrl);
-  const detail = new URL(`/api/me/applications/${id}`, senderUrl);
-  detail.searchParams.set("include", "Job");
-  detail.searchParams.set("includeApplicationStatusTracking", "true");
-  const response = await fetch(detail.href, {
-    credentials: "include", cache: "no-store", redirect: "error",
-    signal: AbortSignal.timeout(8_000), headers: { Accept: "application/json" },
-  });
-  if (!response.ok) throw new Error("Could not read the confirmed Glints application. Use Sync Glints to recover it.");
-  const body = await response.json();
-  const row = body?.data ?? body;
-  const posting = row?.job ?? row?.links?.job;
-  if (String(row?.id).toLowerCase() !== id || String(posting?.id).toLowerCase() !== jobId) {
-    throw new Error("Glints did not return the confirmed posting. Use Sync Glints to recover it.");
-  }
+  const payloads = await readConfirmedGlintsPayload(id, jobId, appliedAt);
+  if (!payloads) throw new Error("Could not read the confirmed Glints application. Use Sync Glints to recover it.");
   const current = await getSettings();
   if (current.apiUrl !== apiUrl || !current.autoCapture || !current.autoCaptureGlints ||
     (await getSession(apiUrl))?.token !== session.token || !await hasBoardAccess("Glints")) {
     return { skipped: true };
   }
-  const confirmed = {
-    id, job: posting, createdAt: row.createdAt ?? new Date(appliedAt).toISOString(),
-    status: row.status, applicationStatusTracking: row.applicationStatusTracking,
-  };
   const result = await postPlatformSync({
-    apiUrl, apiKey, token: session.token, path: "/api/sync/glints", body: { payloads: { list: [confirmed] } },
+    apiUrl, apiKey, token: session.token, path: "/api/sync/glints", body: { payloads },
   });
   if (result.summary.created || result.summary.updated) await reportSyncResult("Glints", result.summary);
   return { ok: true };
@@ -512,23 +566,29 @@ function readIndeedStatuses(tabId) {
     .catch(() => null);
 }
 
-async function readIndeedAppliedFromBoard(tab) {
+async function readIndeedList(tab) {
+  const isMyJobs = isIndeedMyJobs(tab.url);
+  if (isMyJobs) {
+    const snapshot = await readIndeedStatuses(tab.id);
+    if (snapshot?.listRead || snapshot?.jobs?.length) return snapshot;
+  }
+  const path = isMyJobs ? new URL(tab.url).pathname.replace(/\/$/, "") : "/applied";
   const reader = await chrome.tabs.create({
     active: false,
     windowId: tab.windowId,
-    url: "https://myjobs.indeed.com/applied",
+    url: "https://myjobs.indeed.com" + path,
   });
   try {
-    const deadline = Date.now() + 12_000;
+    const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       const current = await chrome.tabs.get(reader.id);
-      if (isIndeedMyJobs(current.url)) {
+      if (isIndeedMyJobs(current.url) && new URL(current.url).pathname.replace(/\/$/, "") === path) {
         const snapshot = await readIndeedStatuses(reader.id);
         if (snapshot?.listRead || snapshot?.jobs?.length) return snapshot;
-      } else if (current.status === "complete" && current.url && boardForUrl(current.url) === "Indeed") {
+      } else if (current.status === "complete" && current.url && current.url !== "about:blank") {
         throw new Error("Sign in to Indeed in this browser, then try syncing again.");
       }
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await sleep(500);
     }
     throw new Error("Indeed's My jobs list did not load. Sign in to Indeed and try again.");
   } finally {
@@ -539,12 +599,7 @@ async function readIndeedAppliedFromBoard(tab) {
 async function syncIndeedStatuses(tab) {
   const { apiUrl, apiKey } = await getSettings();
   const session = await requireSession(apiUrl);
-  const snapshot = isIndeedMyJobs(tab.url)
-    ? await readIndeedStatuses(tab.id)
-    : await readIndeedAppliedFromBoard(tab);
-  if (!snapshot) {
-    throw new Error("ApplyTrack could not connect to this Indeed tab. Reload the extension and refresh My jobs.");
-  }
+  const snapshot = await readIndeedList(tab);
   if (!snapshot.jobs?.length) {
     if (!snapshot.listRead) throw new Error("Indeed's My jobs list has not loaded. Refresh this tab and wait for the list before syncing.");
     if (snapshot.unknownStatuses) {
@@ -592,6 +647,54 @@ function readLinkedInTrackerJobs(stage) {
   const jobs = new Map();
   const linesOf = (element) => (element.innerText ?? "").split(/\r?\n/)
     .map((line) => line.trim().replace(/\s+/g, " ")).filter(Boolean);
+  function readAppliedAt(row, lines) {
+    for (const time of row.querySelectorAll("time[datetime]")) {
+      const container = time.closest("div, li, td");
+      if (!container || !row.contains(container) || !/^(?:applied|dilamar)\b/i.test(container.innerText?.trim() ?? "") ||
+        container.querySelector("time[datetime]") !== time) continue;
+      const value = time.getAttribute("datetime") ?? "";
+      if (!/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) continue;
+      const date = new Date(value.length === 10 ? value + "T12:00:00" : value);
+      if (Number.isFinite(date.getTime())) return { appliedAt: date.toISOString() };
+    }
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const aliases = { mei: "may", agu: "aug", ags: "aug", okt: "oct", des: "dec" };
+    for (const line of lines) {
+      const label = line.match(/^(?:applied|dilamar)(?:\s+(?:on|pada))?[\s:·]+([^(]+?)(?:\s*\(.*)?$/i)?.[1]?.trim();
+      if (!label) continue;
+      const relative = label.match(/^(\d+)\s*([a-z]+)\s+(yang lalu|ago)$/i);
+      if (relative) {
+        const indonesianHours = relative[3].toLowerCase() === "ago" ? 60 : 1440;
+        const units = {
+          m: 1, min: 1, mins: 1, minute: 1, minutes: 1, menit: 1,
+          j: 60, jam: 60, h: indonesianHours, hr: indonesianHours, hour: 60, hours: 60,
+          d: 1440, day: 1440, days: 1440, hari: 1440,
+          w: 10080, week: 10080, weeks: 10080, mgg: 10080, minggu: 10080,
+          mo: 43200, month: 43200, months: 43200, bln: 43200, bulan: 43200,
+          yr: 525600, year: 525600, years: 525600, thn: 525600, tahun: 525600,
+        };
+        const minutes = Number(relative[1]) * (units[relative[2].toLowerCase()] ?? NaN);
+        if (Number.isFinite(minutes) && minutes <= 100 * 525600) {
+          return { appliedAt: new Date(Date.now() - minutes * 60_000).toISOString(), appliedAtApproximate: true };
+        }
+      }
+      const match = label.match(/^(\d{1,2})\s+([a-z]+)(?:\s+(\d{4}))?$/i) ??
+        label.match(/^([a-z]+)\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i);
+      if (!match) continue;
+      const [day, rawMonth] = /^\d/.test(match[1]) ? [Number(match[1]), match[2]] : [Number(match[2]), match[1]];
+      const abbreviation = rawMonth.slice(0, 3).toLowerCase();
+      const month = months.indexOf(aliases[abbreviation] ?? abbreviation);
+      if (month < 0) continue;
+      const now = new Date();
+      let year = match[3] ? Number(match[3]) : now.getFullYear();
+      if (!match[3] && (month > now.getMonth() || (month === now.getMonth() && day > now.getDate()))) year--;
+      const date = new Date(year, month, day, 12);
+      if (date.getFullYear() === year && date.getMonth() === month && date.getDate() === day) {
+        return { appliedAt: date.toISOString() };
+      }
+    }
+    return {};
+  }
   function postingId(href) {
     if (typeof href !== "string") return;
     try {
@@ -610,15 +713,20 @@ function readLinkedInTrackerJobs(stage) {
 
     const cell = element.closest("td, [role='cell'], [role='gridcell']");
     let companyLine;
+    let applied = {};
     for (let node = element, depth = 0; node && node !== root && depth < 6; node = node.parentElement, depth++) {
-      if (node.querySelectorAll(jobLinkSelector).length > 1) break;
+      const ids = new Set([...node.querySelectorAll(jobLinkSelector)].map((link) => postingId(link.href)).filter(Boolean));
+      if (ids.size > 1 || (ids.size && !ids.has(id))) break;
       const lines = linesOf(node);
       const titleIndex = lines.findIndex((line) => cleanTitle(line) === jobTitle);
       const remaining = titleIndex < 0 ? [] : lines.slice(titleIndex + 1);
+      if (stage === "applied" && titleIndex >= 0 && (!applied.appliedAt || applied.appliedAtApproximate)) {
+        const date = readAppliedAt(node, remaining);
+        if (date.appliedAt && (!applied.appliedAt || !date.appliedAtApproximate)) applied = date;
+      }
       const next = remaining.find((line) => cleanTitle(line) !== jobTitle);
       if (next && !/^(?:posted|diposting|dibagikan|applied|dilamar|add (?:a )?note|tambahkan catatan)\b/i.test(next)) {
-        companyLine = next;
-        break;
+        companyLine ||= next;
       }
       if (node === cell) break;
     }
@@ -629,6 +737,7 @@ function readLinkedInTrackerJobs(stage) {
       id,
       jobTitle: jobTitle.slice(0, 200),
       companyName: companyName.slice(0, 200),
+      ...applied,
       location: place.join(" · ").slice(0, 200),
     });
   }
@@ -915,7 +1024,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message?.type;
   if (type === "APPLYTRACK_GLINTS_SUBMITTED") {
     if (sender.frameId !== 0 || syncPlatformForUrl(sender.url) !== "Glints") return;
-    void captureConfirmedGlints(message.application, sender.url).then(sendResponse, async (error) => {
+    void captureConfirmedGlints(message.application).then(sendResponse, async (error) => {
       const text = String(error.message || error);
       await logActivity({ status: "error", platform: "Glints", label: "Confirmed Glints capture", error: text }).catch(() => {});
       sendResponse({ ok: false, error: text });

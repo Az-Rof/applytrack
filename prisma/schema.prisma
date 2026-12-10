@@ -89,6 +89,12 @@ enum ApplicationSource {
   IMPORT
 }
 
+enum ApplicationDatePrecision {
+  EXACT
+  APPROXIMATE
+  UNKNOWN
+}
+
 model Application {
   id            String            @id @default(uuid())
   userId        String
@@ -98,10 +104,12 @@ model Application {
   companyName   String
   platform      String
   location      String?
+  companyLocation String?
   jobUrl        String?           @db.Text
   employmentType String?
   salary        String?
   appliedAt     DateTime          @default(now())
+  appliedAtPrecision ApplicationDatePrecision?
   status        ApplicationStatus @default(APPLIED)
   notes         String?           @db.Text
   source        ApplicationSource @default(MANUAL)
@@ -119,6 +127,8 @@ model Application {
   jobFlag       String?
 
   lastStatusChangeAt DateTime @default(now())
+  statusManual       Boolean?
+  platformObservedAt DateTime?
   lastFollowUpAt     DateTime?
   archived           Boolean  @default(false)
 

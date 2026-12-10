@@ -236,12 +236,8 @@ function normalizeApplication(
   // the separately-fetched /api/companies payloads.
   const inlineCompany =
     job!.company ?? job!.links?.company ?? (undefined as unknown as null);
-  const company =
-    inlineCompany
-      ? ({ name: inlineCompany.brandName?.trim() || inlineCompany.name?.trim() || undefined } as CompanyInfo)
-      : job!.CompanyId
-        ? companies[job!.CompanyId]
-        : undefined;
+  const companyId = job!.CompanyId ?? inlineCompany?.id;
+  const company = companyId ? companies[companyId] : undefined;
   const jobsCity = mapLocation(job!.location, job!.country?.name) ?? (job!.links?.city ? job!.links.city.name ?? undefined : undefined);
 
   let timeline: PlatformStatusEvent[] | undefined;
@@ -253,6 +249,7 @@ function normalizeApplication(
         at: new Date(e.createdAt as string),
         message: e.message ?? undefined,
       }))
+      .filter((event) => Number.isFinite(event.at.getTime()))
       .sort((a, b) => a.at.getTime() - b.at.getTime());
     if (events.length) timeline = events;
   }
@@ -266,8 +263,9 @@ function normalizeApplication(
     jobTitle: (job!.title ?? "").trim() || `Glints job ${job!.id.slice(0, 8)}`,
     // Brand name is what the user sees on Glints ("Migoz Group");
     // fall back to the legal entity name.
-    companyName: company?.name ?? "Unknown Company",
-    location: jobsCity ?? company?.location,
+    companyName: inlineCompany?.brandName?.trim() || inlineCompany?.name?.trim() || company?.name || "Unknown Company",
+    location: jobsCity,
+    companyLocation: company?.location,
     employmentType: mapEmploymentType(job!.type),
     salary: formatSalary(job!.salaries ?? job!.links?.jobSalaries),
     jobUrl: glintsJobUrl(job!.id),
@@ -317,6 +315,7 @@ function mergeCandidate(
     jobTitle: next.jobTitle.length > prev.jobTitle.length ? next.jobTitle : prev.jobTitle,
     companyName: prev.companyName !== "Unknown Company" ? prev.companyName : next.companyName,
     location: prev.location ?? next.location,
+    companyLocation: prev.companyLocation ?? next.companyLocation,
     employmentType: prev.employmentType ?? next.employmentType,
     salary: prev.salary ?? next.salary,
     jobUrl: prev.jobUrl || next.jobUrl,

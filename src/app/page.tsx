@@ -19,8 +19,9 @@ import { listApplications } from "@/lib/services/applications";
 import { listReminders } from "@/lib/services/reminders";
 import { EmptyState, PageHeader, StatCard } from "@/components/ui/primitives";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { formatAppliedDate, getAppliedDatePrecision } from "@/lib/application-dates";
 import { JobFlagBadges } from "@/components/ui/job-flag-badge";
-import { formatDate, toPercent } from "@/lib/utils";
+import { toPercent } from "@/lib/utils";
 import { ApplicationsChart } from "@/components/charts/applications-chart";
 import { PlatformChart } from "@/components/charts/platform-chart";
 
@@ -234,7 +235,9 @@ export default async function DashboardPage() {
                       {app.platform}
                     </td>
                     <td className="hidden px-4 py-3 text-xs text-slate-500 tabular-nums sm:table-cell dark:text-zinc-400">
-                      {app.status === "SAVED" ? "—" : formatDate(app.appliedAt)}
+                      {app.status === "SAVED" || app.status === "CLICKED_APPLY"
+                        ? "—"
+                        : formatAppliedDate(app.appliedAt, getAppliedDatePrecision(app))}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">

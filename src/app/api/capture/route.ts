@@ -107,11 +107,13 @@ export async function POST(request: Request) {
           jobTitle: result.jobTitle.slice(0, 200),
           companyName: result.companyName.slice(0, 200),
           location: result.location,
+          companyLocation: payload.companyLocation,
           employmentType: normalizeEmploymentType(result.employmentType),
           salary: result.salary,
           notes: payload.notes,
           jobUrl: platform === "LinkedIn" ? linkedInJobUrl(jobExternalId) : glintsJobUrl(jobExternalId),
           appliedAt: payload.appliedAt ?? new Date(),
+          appliedAtPrecision: platform === "LinkedIn" && status === "APPLIED" ? "EXACT" : undefined,
           platformStatus: status,
         };
         const synced = await syncApplicationCandidate(user.id, candidate, "EXTENSION", {
@@ -130,6 +132,7 @@ export async function POST(request: Request) {
       companyName: result.companyName.slice(0, 200),
       platform,
       location: result.location,
+      companyLocation: payload.companyLocation,
       employmentType: normalizeEmploymentType(result.employmentType) as CreateApplicationInput["employmentType"],
       salary: result.salary,
       jobUrl: payload.jobUrl,

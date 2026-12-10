@@ -13,6 +13,7 @@ import {
 } from "@/components/applications/applications-table";
 import { EmptyState, PageHeader } from "@/components/ui/primitives";
 import type { ApplicationStatus } from "@/lib/status";
+import { getAppliedDatePrecision } from "@/lib/application-dates";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export default async function ApplicationsPage({
     location: app.location,
     jobUrl: app.jobUrl,
     appliedAt: app.appliedAt.toISOString(),
+    appliedAtPrecision: getAppliedDatePrecision(app),
     status: app.status as ApplicationStatus,
     source: app.source,
     jobClosed: app.jobClosed,
