@@ -234,7 +234,7 @@ export default async function DashboardPage() {
                       {app.platform}
                     </td>
                     <td className="hidden px-4 py-3 text-xs text-slate-500 tabular-nums sm:table-cell dark:text-zinc-400">
-                      {formatDate(app.appliedAt)}
+                      {app.status === "SAVED" ? "—" : formatDate(app.appliedAt)}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">

@@ -21,6 +21,7 @@ export function ApplicationForm({ mode, application }: Props) {
   const router = useRouter();
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState(application?.status ?? "APPLIED");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -149,19 +150,20 @@ export function ApplicationForm({ mode, application }: Props) {
             placeholder="IDR 10-15M / month"
           />
         </Field>
-        <Field label="Applied date">
+        {status !== "SAVED" && <Field label="Applied date">
           <input
             type="date"
             name="appliedAt"
             className="input"
             defaultValue={toDateInput(application?.appliedAt)}
           />
-        </Field>
+        </Field>}
         <Field label="Status">
           <select
             name="status"
             className="input"
-            defaultValue={application?.status ?? "APPLIED"}
+            value={status}
+            onChange={(event) => setStatus(event.target.value as Application["status"])}
             disabled={mode === "edit"}
           >
             {Object.entries(STATUS_LABEL).map(([value, label]) => (

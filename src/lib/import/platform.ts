@@ -35,6 +35,7 @@ export type PlatformApplicationCandidate = {
   location?: string;
   employmentType?: string;
   salary?: string;
+  notes?: string;
   jobUrl: string;
   timeline?: PlatformStatusEvent[];
   /** Mirrored job-posting state (independent of the application status). */
@@ -57,6 +58,7 @@ function statusKey(raw?: string | null): string {
  * Keys are normalized (punctuation-free uppercase).
  */
 export const GLINTS_STATUS_MAP: Record<string, ApplicationStatus> = {
+  SAVED: "SAVED",
   NEW: "APPLIED",
   INREVIEW: "HR_SCREENING",
   ASSESSMENT: "TECHNICAL_TEST",
@@ -103,7 +105,7 @@ export const JOBSTREET_STATUS_MAP: Record<string, ApplicationStatus> = {
 const STATUS_MAPS: Record<PlatformName, Record<string, ApplicationStatus>> = {
   Glints: GLINTS_STATUS_MAP,
   JobStreet: JOBSTREET_STATUS_MAP,
-  LinkedIn: { APPLIED: "APPLIED", CLICKEDAPPLY: "CLICKED_APPLY" },
+  LinkedIn: { APPLIED: "APPLIED", CLICKEDAPPLY: "CLICKED_APPLY", SAVED: "SAVED" },
   Kalibrr: {
     APPLICATIONCOMPLETE: "APPLIED",
     FORREVIEW: "HR_SCREENING",

@@ -266,6 +266,8 @@ const APPLY_FLOW_RE =
 const SUBMIT_RE = /\b(kirim|submit|send|selesai|finish|done)\b/i;
 const SUCCESS_TEXT_RE =
   /(lamaran(?!.{0,10}akan).{0,30}(terkirim|dikirim|diterima)|berhasil melamar|application.{0,30}(submitted|sent|received)|successfully (applied|submitted)|thanks for applying)/i;
+const GLINTS_SUCCESS_TEXT_RE =
+  /(?:^|\n)\s*(?:your application (?:has been|was) (?:successfully )?submitted|application submitted successfully|successfully applied|lamaran (?:anda |kamu )?(?:berhasil )?(?:dikirim|terkirim)|berhasil melamar)(?:[.!]|\s*$)/im;
 const SUCCESS_URL_RE = /applied|application[-_]?(sent|submitted|success)|successfully|success|thanks/i;
 const APPLIED_LIST_RE = /my-activity|applied-jobs/i;
 const LINKEDIN_EASY_APPLY_RE =
@@ -290,6 +292,7 @@ let flowDeadline = 0;
 let pendingPayload = null;
 let linkedinSubmitPending = false;
 let linkedinSuccessWasVisible = false;
+let glintsHadConfirmationAtStart = false;
 
 function labelOf(el) {
   if (!el) return "";
@@ -312,6 +315,8 @@ function startFlow() {
   // The job details are on screen right now — success screens replace them.
   pendingPayload = scrapePage();
   linkedinSubmitPending = false;
+  glintsHadConfirmationAtStart = capturePlatform === "Glints" &&
+    GLINTS_SUCCESS_TEXT_RE.test((document.body.innerText || "").slice(0, 30000));
 }
 
 async function sendCaptureMessage(message) {
@@ -455,12 +460,21 @@ function captureClickedApply(button) {
 }
 
 function isCompletionSignal(label) {
+  // Glints may show intermediate buttons named Submit/Finish. Only capture
+  // after the page itself provides a submission confirmation.
+  if (capturePlatform === "Glints") {
+    if (!flowActive) return false;
+    const text = document.body.innerText || "";
+    const confirmed = GLINTS_SUCCESS_TEXT_RE.test(text.slice(0, 30000));
+    if (!confirmed) glintsHadConfirmationAtStart = false;
+    return confirmed && !glintsHadConfirmationAtStart;
+  }
   if (label && label.length < 120 && SUBMIT_RE.test(label)) return true;
   const text = document.body.innerText || "";
   if (SUCCESS_TEXT_RE.test(text.slice(0, 30000))) return true;
   if (
     SUCCESS_URL_RE.test(location.pathname) &&
-    !APPLIED_LIST_RE.test(location.pathname)
+    !APPLIED_LIST_RE.test(location.pathname) && capturePlatform !== "Glints"
   ) {
     return true;
   }
@@ -477,6 +491,38 @@ function linkedInSubmissionConfirmation() {
 }
 
 const capturePlatform = platformForHost();
+
+if (capturePlatform === "Glints") {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || event.origin !== location.origin ||
+      event.data?.type !== "applytrack:glints-submitted") return;
+    const application = event.data.application;
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    if (!uuid.test(application?.id ?? "") || !uuid.test(application?.jobId ?? "")) return;
+    const expected = application.jobId.toLowerCase();
+    const snapshots = pendingPayload ? [pendingPayload] : [scrapePage()];
+    const snapshot = snapshots.find(({ jobUrl }) => {
+      try {
+        const url = new URL(jobUrl);
+        return /(^|\.)glints\.com$/i.test(url.hostname) &&
+          url.pathname.toLowerCase().split("/").includes(expected);
+      } catch {
+        return false;
+      }
+    });
+    void sendCaptureMessage({
+      type: "APPLYTRACK_GLINTS_SUBMITTED",
+      application: {
+        id: application.id, jobId: application.jobId, appliedAt: application.appliedAt,
+        jobTitle: application.jobTitle || snapshot?.jobTitle,
+        companyName: application.companyName || snapshot?.companyName,
+        location: snapshot?.location,
+        employmentType: snapshot?.employmentType,
+        salary: snapshot?.salary,
+      },
+    });
+  });
+}
 
 if (capturePlatform === "LinkedIn") {
   watchLinkedInTrackerConfirmation();
@@ -571,6 +617,7 @@ if (capturePlatform === "LinkedIn") {
   if (
     SUCCESS_URL_RE.test(location.pathname) &&
     !APPLIED_LIST_RE.test(location.pathname) &&
+    capturePlatform !== "Glints" &&
     !/\/apply/i.test(location.pathname)
   ) {
     capture("success-page");

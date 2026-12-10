@@ -2,6 +2,7 @@ const DEFAULTS = {
   apiUrl: "http://localhost:3000",
   apiKey: "change-me",
   autoCapture: true,
+  ...Object.fromEntries(Object.values(JOB_BOARDS).map(({ key }) => [key, true])),
   theme: "light",
 };
 
@@ -12,6 +13,56 @@ const saved = document.getElementById("saved");
 const themeToggle = document.getElementById("themeToggle");
 const testConnBtn = document.getElementById("testConn");
 const connStatus = document.getElementById("connStatus");
+const boardList = document.getElementById("job-boards");
+const boardToggles = new Map();
+
+for (const [platform, { key, origins }] of Object.entries(JOB_BOARDS)) {
+  const row = document.createElement("div");
+  row.className = "checkbox";
+  const enabled = document.createElement("input");
+  enabled.type = "checkbox";
+  enabled.id = key;
+  const label = document.createElement("label");
+  label.htmlFor = key;
+  label.textContent = `${platform} auto-capture`;
+  label.style.cssText = "margin: 0; text-transform: none; font-size: 13.5px; color: var(--text)";
+  const access = document.createElement("button");
+  access.type = "button";
+  access.className = "secondary";
+  access.disabled = true;
+  row.append(enabled, label, access);
+  boardList.append(row);
+  boardToggles.set(key, enabled);
+  let granted = false;
+  function showAccess() {
+    access.textContent = granted ? "Remove access" : "Grant access";
+    access.setAttribute("aria-label", `${access.textContent} for ${platform}`);
+    access.disabled = false;
+  }
+  hasBoardAccess(platform).then((allowed) => {
+    granted = allowed;
+    showAccess();
+  }).catch(() => {
+    access.textContent = "Access unavailable";
+  });
+  access.addEventListener("click", async () => {
+    access.disabled = true;
+    try {
+      const changed = await (granted ? chrome.permissions.remove({ origins }) : chrome.permissions.request({ origins }));
+      if (!changed) return;
+      granted = await hasBoardAccess(platform);
+      const response = await chrome.runtime.sendMessage({ type: "APPLYTRACK_REFRESH_BOARD_SCRIPTS" });
+      if (!response?.ok) throw new Error(response?.error || "Could not refresh the job board.");
+      saved.className = "msg ok";
+      saved.textContent = granted ? `Access granted. Refresh the ${platform} tab.` : `Access removed for ${platform}.`;
+    } catch (error) {
+      saved.className = "msg err";
+      saved.textContent = error.message;
+    } finally {
+      showAccess();
+    }
+  });
+}
 
 function applyTheme(theme) {
   const isDark = theme === "dark";
@@ -23,6 +74,7 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
   apiUrl.value = settings.apiUrl;
   apiKey.value = settings.apiKey;
   autoCapture.checked = settings.autoCapture;
+  for (const [key, toggle] of boardToggles) toggle.checked = settings[key];
   applyTheme(settings.theme);
 });
 
@@ -146,6 +198,7 @@ document.getElementById("save").addEventListener("click", () => {
       apiUrl: apiUrlValue,
       apiKey: apiKey.value.trim(),
       autoCapture: autoCapture.checked,
+      ...Object.fromEntries([...boardToggles].map(([key, toggle]) => [key, toggle.checked])),
     },
     () => {
       saved.className = "msg ok";

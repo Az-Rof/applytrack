@@ -569,7 +569,7 @@ export function ApplicationsTable({
                         sortBy === "appliedAt" && "bg-[var(--table-sort-bg)]",
                       )}
                     >
-                      {formatDate(app.appliedAt)}
+                      {app.status === "SAVED" ? "—" : formatDate(app.appliedAt)}
                     </td>
 
                     <td className="hidden px-4 py-3 lg:table-cell">

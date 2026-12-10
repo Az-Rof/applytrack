@@ -71,6 +71,7 @@ function getBreadcrumb(pathname: string): { label: string; sub?: string } {
 }
 
 const DOT_COLOR: Record<ApplicationStatus, string> = {
+  SAVED: "bg-violet-400",
   CLICKED_APPLY: "bg-amber-400",
   APPLIED: "bg-slate-400",
   HR_SCREENING: "bg-sky-400",

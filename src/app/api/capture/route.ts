@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getUserForRequest, extensionApiKeyError } from "@/lib/auth";
 import { createApplication } from "@/lib/services/applications";
+import { syncApplicationCandidate } from "@/lib/services/sync";
+import { linkedInJobId, linkedInJobUrl } from "@/lib/import/linkedin";
+import { glintsJobId, glintsJobUrl } from "@/lib/import/glints";
+import type { PlatformApplicationCandidate } from "@/lib/import/platform";
 import { captureSchema, type CreateApplicationInput } from "@/lib/validation";
 import { extractJobWithAgent } from "@/lib/agent/extract";
 import { handleError } from "@/lib/api";
@@ -64,7 +68,7 @@ export async function POST(request: Request) {
 
     const payload = captureSchema.parse(await request.json());
 
-    if (payload.clickedApply && payload.platform !== "LinkedIn") {
+    if (payload.clickedApply && (payload.platform !== "LinkedIn" || payload.status)) {
       return NextResponse.json(
         { error: "Clicked Apply tracking is currently supported for LinkedIn only." },
         { status: 400, headers: CORS_HEADERS },
@@ -73,6 +77,7 @@ export async function POST(request: Request) {
 
     // Agent step 1: extract / enrich job data
     const { result, usedLLM } = await extractJobWithAgent(payload);
+    const status = payload.clickedApply ? "CLICKED_APPLY" : payload.status ?? "APPLIED";
 
     const missing = (["jobTitle", "companyName"] as const).filter((k) => !result[k]);
     if (missing.length) {
@@ -86,16 +91,51 @@ export async function POST(request: Request) {
     }
 
     // Agent step 2: persist with duplicate detection
+    const platform = payload.platform === "LinkedIn" || payload.platform === "Glints"
+      ? payload.platform : result.platform || "Others";
+    // LinkedIn and Glints captures share the same per-user identity matching
+    // and update path as platform sync, so their URL variants cannot fork rows.
+    if (platform === "LinkedIn" || platform === "Glints") {
+      const jobExternalId = platform === "LinkedIn"
+        ? linkedInJobId(payload.jobUrl)
+        : glintsJobId(payload.jobUrl);
+      if (jobExternalId) {
+        const candidate: PlatformApplicationCandidate = {
+          platform,
+          externalId: platform === "Glints" ? payload.glintsApplicationId ?? jobExternalId : jobExternalId,
+          jobExternalId,
+          jobTitle: result.jobTitle.slice(0, 200),
+          companyName: result.companyName.slice(0, 200),
+          location: result.location,
+          employmentType: normalizeEmploymentType(result.employmentType),
+          salary: result.salary,
+          notes: payload.notes,
+          jobUrl: platform === "LinkedIn" ? linkedInJobUrl(jobExternalId) : glintsJobUrl(jobExternalId),
+          appliedAt: payload.appliedAt ?? new Date(),
+          platformStatus: status,
+        };
+        const synced = await syncApplicationCandidate(user.id, candidate, "EXTENSION", {
+          preserveExistingStatus: platform === "Glints" || payload.clickedApply === true,
+        });
+        const application = synced.application;
+        const duplicate = !synced.created;
+        return NextResponse.json({ application, duplicate, agent: { usedLLM, extracted: result } }, {
+          status: duplicate ? 200 : 201, headers: CORS_HEADERS,
+        });
+      }
+    }
+
     const { application, duplicate } = await createApplication(user.id, {
       jobTitle: result.jobTitle.slice(0, 200),
       companyName: result.companyName.slice(0, 200),
-      platform: payload.platform === "LinkedIn" ? "LinkedIn" : result.platform || "Others",
+      platform,
       location: result.location,
       employmentType: normalizeEmploymentType(result.employmentType) as CreateApplicationInput["employmentType"],
       salary: result.salary,
       jobUrl: payload.jobUrl,
       appliedAt: payload.appliedAt,
-      status: payload.clickedApply ? "CLICKED_APPLY" : "APPLIED",
+      status,
+      notes: payload.notes,
       source: "EXTENSION",
     });
 

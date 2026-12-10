@@ -95,9 +95,21 @@ node extension/generate-icons.mjs   # optional — icons are already included
 
 1. Open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select the `extension/` folder.
 2. Open the extension **Settings** and set the API URL (`http://localhost:3000`) and the API key (must match `EXTENSION_API_KEY` in `.env`).
-3. Browse Glints / LinkedIn / Kalibrr / Indeed and click **Apply** — the application is captured automatically. You can also press **Capture this job** in the popup.
+3. In **Settings**, grant access for the job boards you use and refresh their tabs. Keep the per-board auto-capture switch on to record supported apply flows automatically.
+4. Press **Capture this job** in the popup to review the details in the Chrome side panel. Choose **Save for later** or **Mark as applied**. Saved jobs are excluded from submitted-application metrics and follow-up reminders. The side panel requires Chrome 116 or newer.
 
 The content script detects apply clicks/form submits, waits for the SPA to settle, scrapes JSON-LD + platform selectors, and posts to `/api/capture`. The server verifies the API key, optionally enriches the data with an LLM, then saves it with duplicate detection (normalized URL).
+
+If sync pauses because a job board session or page is unavailable, return to the
+same board and list with your ApplyTrack account still active. The extension
+attempts one retry within 15 minutes.
+
+### Application imports and exports
+
+Open **Applications → Import & export** to download an Excel template, preview
+and import new rows, export your current list, or download a JSON file for
+ApplyTrack Local. The JSON file includes readable application data and status
+history. Existing deployments need `npm run db:push` to add the `SAVED` status.
 
 On LinkedIn, **Easy Apply** is captured when LinkedIn displays the submission
 confirmation after the user clicks **Submit application**. LinkedIn's
@@ -118,8 +130,9 @@ map to Interview, Offer, Accepted, Rejected, and Withdrawn. ApplyTrack writes
 the status and its history once Indeed confirms the update. The automatic
 update uses Indeed's job key.
 
-To recover a missed status change, open the Indeed My jobs list that displays
-the updated application and press **Sync Indeed**. This imports confirmed
+Press **Sync Indeed** from a signed-in Indeed tab to read the Applied list in
+a temporary tab. To recover a status from Interviews or Archived, open that
+My jobs list before pressing **Sync Indeed**. This imports confirmed
 Indeed submissions and updates matching ApplyTrack records. An ordinary
 Applied entry keeps an existing status. A confirmed reset to Applied is
 recorded in the application's history.

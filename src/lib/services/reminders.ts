@@ -18,7 +18,7 @@ export async function generateFollowUpReminders(
     where: {
       userId,
       archived: false,
-      status: { notIn: ["ACCEPTED", "REJECTED", "WITHDRAWN"] },
+      status: { notIn: ["SAVED", "CLICKED_APPLY", "ACCEPTED", "REJECTED", "WITHDRAWN"] },
       lastStatusChangeAt: { lt: cutoff },
       reminders: { none: { status: "PENDING" } },
     },

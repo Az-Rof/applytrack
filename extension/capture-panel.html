@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Capture a job · ApplyTrack</title>
+    <style>
+      :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+      body { margin: 0; padding: 20px; background: Canvas; color: CanvasText; }
+      header, form, label { display: grid; gap: 8px; }
+      form { gap: 14px; margin-top: 20px; }
+      h1, p { margin: 0; }
+      header { align-items: start; }
+      h1 { font-size: 22px; }
+      label { font-weight: 600; }
+      input, textarea, button { font: inherit; padding: 8px 10px; border: 1px solid GrayText; border-radius: 7px; }
+      input, textarea { box-sizing: border-box; width: 100%; background: Field; color: FieldText; }
+      textarea { min-height: 68px; resize: vertical; }
+      button { cursor: pointer; background: ButtonFace; color: ButtonText; }
+      button:disabled { cursor: default; opacity: .6; }
+      #read-tab { justify-self: start; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      button[value="APPLIED"] { background: #4338ca; color: #fff; border-color: #4338ca; }
+      #feedback { min-height: 1.4em; line-height: 1.4; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Capture a job</h1>
+      <button id="read-tab" type="button">Read active tab</button>
+    </header>
+    <form id="job">
+      <label>Job title<input name="jobTitle" required maxlength="200" /></label>
+      <label>Company<input name="companyName" required maxlength="200" /></label>
+      <label>Platform<input name="platform" required maxlength="100" value="Others" /></label>
+      <label>Location<input name="location" maxlength="200" /></label>
+      <label>Employment type<input name="employmentType" maxlength="100" /></label>
+      <label>Salary<input name="salary" maxlength="100" /></label>
+      <label>Job URL<input name="jobUrl" type="url" maxlength="2000" /></label>
+      <label>Notes<textarea name="notes" maxlength="5000"></textarea></label>
+      <div class="actions">
+        <button type="submit" value="SAVED">Save for later</button>
+        <button type="submit" value="APPLIED">Mark as applied</button>
+      </div>
+      <p id="feedback" role="status" aria-live="polite"></p>
+    </form>
+    <script src="job-boards.js"></script>
+    <script src="capture-panel.js"></script>
+  </body>
+</html>

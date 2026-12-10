@@ -13,11 +13,46 @@
  *     its own login (same email + password, cookie session).
  */
 
+importScripts("job-boards.js");
+
 const DEFAULTS = {
   apiUrl: "http://localhost:3000",
   apiKey: "change-me",
   autoCapture: true,
+  autoCaptureLinkedIn: true,
+  autoCaptureGlints: true,
+  autoCaptureJobStreet: true,
+  autoCaptureKalibrr: true,
+  autoCaptureIndeed: true,
 };
+
+let scriptRegistration = Promise.resolve();
+function refreshBoardScripts() {
+  scriptRegistration = scriptRegistration.catch(() => {}).then(async () => {
+    const desired = [];
+    for (const [platform, board] of Object.entries(JOB_BOARDS)) {
+      if (!await hasBoardAccess(platform)) continue;
+      desired.push(...board.scripts.map((script, index) => ({
+        matches: board.origins, ...script, id: `applytrack-${platform.toLowerCase()}-${index}`,
+      })));
+    }
+    const current = (await chrome.scripting.getRegisteredContentScripts()).filter(({ id }) => id.startsWith("applytrack-"));
+    const removed = current.filter(({ id }) => !desired.some((script) => script.id === id));
+    if (removed.length) await chrome.scripting.unregisterContentScripts({ ids: removed.map(({ id }) => id) });
+    const added = desired.filter(({ id }) => !current.some((script) => script.id === id));
+    if (added.length) await chrome.scripting.registerContentScripts(added);
+  });
+  return scriptRegistration;
+}
+
+function scheduleBoardScripts() {
+  void refreshBoardScripts().catch((error) => console.warn("ApplyTrack could not register board scripts.", error));
+}
+
+chrome.runtime.onInstalled.addListener(scheduleBoardScripts);
+chrome.runtime.onStartup.addListener(scheduleBoardScripts);
+chrome.permissions.onAdded.addListener(scheduleBoardScripts);
+chrome.permissions.onRemoved.addListener(scheduleBoardScripts);
 
 async function getSettings() {
   const settings = { ...DEFAULTS, ...(await chrome.storage.sync.get(DEFAULTS)) };
@@ -58,6 +93,7 @@ async function clearSession() {
     "sessionEmail",
     "sessionApiUrl",
   ]);
+  await chrome.storage.session.remove(Object.keys(JOB_BOARDS).map(pendingBoardKey));
 }
 
 async function postCapture(payload) {
@@ -292,6 +328,71 @@ async function syncGlintsApplications() {
   });
 }
 
+async function captureConfirmedGlints(application, senderUrl) {
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  if (typeof application?.id !== "string" || typeof application?.jobId !== "string" ||
+    !uuid.test(application.id) || !uuid.test(application.jobId) ||
+    application.id.toLowerCase() === application.jobId.toLowerCase()) return { skipped: true };
+  const appliedAt = typeof application.appliedAt === "string" ? Date.parse(application.appliedAt) : NaN;
+  if (!Number.isFinite(appliedAt) || Math.abs(Date.now() - appliedAt) > 5 * 60_000) return { skipped: true };
+  const { apiUrl, apiKey, autoCapture, autoCaptureGlints } = await getSettings();
+  if (!autoCapture || !autoCaptureGlints || !await hasBoardAccess("Glints")) return { skipped: true };
+
+  const id = application.id.toLowerCase();
+  const jobId = application.jobId.toLowerCase();
+  const clean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : undefined;
+  const jobTitle = clean(application.jobTitle, 200);
+  const companyName = clean(application.companyName, 200);
+  if (jobTitle && companyName) {
+    const result = await postCapture({
+      platform: "Glints", glintsApplicationId: id,
+      jobTitle, companyName, jobUrl: `https://glints.com/id/jobs/${jobId}`,
+      appliedAt: new Date(appliedAt).toISOString(),
+      location: clean(application.location, 200),
+      employmentType: clean(application.employmentType, 100),
+      salary: clean(application.salary, 100),
+    });
+    if (!result.duplicate) {
+      const label = `${result.application.jobTitle} @ ${result.application.companyName}`;
+      await logActivity({ status: "captured", platform: "Glints", label, id: result.application.id });
+      notify("Glints application captured", label);
+    }
+    return { ok: true };
+  }
+
+  // Recommendation rows may omit the job or company. Look up only the newly
+  // submitted application, with the existing Glints session in this browser.
+  const session = await requireSession(apiUrl);
+  const detail = new URL(`/api/me/applications/${id}`, senderUrl);
+  detail.searchParams.set("include", "Job");
+  detail.searchParams.set("includeApplicationStatusTracking", "true");
+  const response = await fetch(detail.href, {
+    credentials: "include", cache: "no-store", redirect: "error",
+    signal: AbortSignal.timeout(8_000), headers: { Accept: "application/json" },
+  });
+  if (!response.ok) throw new Error("Could not read the confirmed Glints application. Use Sync Glints to recover it.");
+  const body = await response.json();
+  const row = body?.data ?? body;
+  const posting = row?.job ?? row?.links?.job;
+  if (String(row?.id).toLowerCase() !== id || String(posting?.id).toLowerCase() !== jobId) {
+    throw new Error("Glints did not return the confirmed posting. Use Sync Glints to recover it.");
+  }
+  const current = await getSettings();
+  if (current.apiUrl !== apiUrl || !current.autoCapture || !current.autoCaptureGlints ||
+    (await getSession(apiUrl))?.token !== session.token || !await hasBoardAccess("Glints")) {
+    return { skipped: true };
+  }
+  const confirmed = {
+    id, job: posting, createdAt: row.createdAt ?? new Date(appliedAt).toISOString(),
+    status: row.status, applicationStatusTracking: row.applicationStatusTracking,
+  };
+  const result = await postPlatformSync({
+    apiUrl, apiKey, token: session.token, path: "/api/sync/glints", body: { payloads: { list: [confirmed] } },
+  });
+  if (result.summary.created || result.summary.updated) await reportSyncResult("Glints", result.summary);
+  return { ok: true };
+}
+
 const JOBSTREET_APPLIED_JOBS = "https://id.jobstreet.com/id/my-activity/applied-jobs";
 const JOBSTREET_APPLIED_URL = /^https:\/\/id\.jobstreet\.com\/(?:id\/)?my-activity\/applied-jobs\/?(?:[?#]|$)/;
 const JOBSTREET_SYNC_TIMEOUT_MS = 25_000;
@@ -406,11 +507,41 @@ function isIndeedMyJobs(url) {
   return /^https:\/\/myjobs\.indeed\.com\/(?:applied|interviews|archived)\/?(?:[?#]|$)/i.test(url ?? "");
 }
 
+function readIndeedStatuses(tabId) {
+  return chrome.tabs.sendMessage(tabId, { type: "APPLYTRACK_READ_INDEED_STATUSES" }, { frameId: 0 })
+    .catch(() => null);
+}
+
+async function readIndeedAppliedFromBoard(tab) {
+  const reader = await chrome.tabs.create({
+    active: false,
+    windowId: tab.windowId,
+    url: "https://myjobs.indeed.com/applied",
+  });
+  try {
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
+      const current = await chrome.tabs.get(reader.id);
+      if (isIndeedMyJobs(current.url)) {
+        const snapshot = await readIndeedStatuses(reader.id);
+        if (snapshot?.listRead || snapshot?.jobs?.length) return snapshot;
+      } else if (current.status === "complete" && current.url && boardForUrl(current.url) === "Indeed") {
+        throw new Error("Sign in to Indeed in this browser, then try syncing again.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    throw new Error("Indeed's My jobs list did not load. Sign in to Indeed and try again.");
+  } finally {
+    await chrome.tabs.remove(reader.id).catch(() => {});
+  }
+}
+
 async function syncIndeedStatuses(tab) {
   const { apiUrl, apiKey } = await getSettings();
   const session = await requireSession(apiUrl);
-  const snapshot = await chrome.tabs.sendMessage(tab.id, { type: "APPLYTRACK_READ_INDEED_STATUSES" }, { frameId: 0 })
-    .catch(() => null);
+  const snapshot = isIndeedMyJobs(tab.url)
+    ? await readIndeedStatuses(tab.id)
+    : await readIndeedAppliedFromBoard(tab);
   if (!snapshot) {
     throw new Error("ApplyTrack could not connect to this Indeed tab. Reload the extension and refresh My jobs.");
   }
@@ -426,6 +557,10 @@ async function syncIndeedStatuses(tab) {
         ? `Indeed returned ${snapshot.total} applications, but none had enough information to sync.`
         : "Indeed returned an empty My jobs list.",
     };
+  }
+  const currentApi = (await getSettings()).apiUrl;
+  if (currentApi !== apiUrl || (await getSession(apiUrl))?.token !== session.token) {
+    throw new Error("Your ApplyTrack account changed. Press Sync again.");
   }
   const summary = { created: 0, updated: 0, unchanged: 0, conflicts: [] };
   for (const job of snapshot.jobs) {
@@ -596,7 +731,106 @@ async function reportSyncError(platform, error) {
   notify(platform + " sync failed", error);
 }
 
-async function startJobStreetSync(tab) {
+const syncInProgress = new Set();
+const pendingBoardKey = (platform) => `retry-sync:${platform}`;
+const RETRY_SYNC_MS = 15 * 60_000;
+
+function syncTarget(tab) {
+  return boardForUrl(tab.url) === "Indeed" ? "Indeed" : syncPlatformForUrl(tab.url);
+}
+
+function syncScope(tab, platform) {
+  if (platform === "LinkedIn") return linkedInTrackerStage(tab.url) ?? "applied";
+  if (platform === "Indeed") return isIndeedMyJobs(tab.url) ? new URL(tab.url).pathname.replace(/\/$/, "") : "/applied";
+  return null;
+}
+
+async function queueSyncRetry(platform, scope, error, account) {
+  const { apiUrl } = await getSettings();
+  const session = await getSession(apiUrl);
+  if (!session || !account || account.apiUrl !== apiUrl || account.email !== session.email ||
+    !await hasBoardAccess(platform)) return false;
+  await chrome.storage.session.set({
+    [pendingBoardKey(platform)]: { expiresAt: Date.now() + RETRY_SYNC_MS, scope, apiUrl, email: session.email },
+  });
+  await logActivity({ status: "pending", label: `${platform} sync paused. Return to the job board to retry.`, platform, error });
+  return true;
+}
+
+function canRetrySync(error) {
+  return /session (?:in this browser|expired)|sign(?:ed)?[ -]in|could not (?:load|read|connect)|(?:did|has) not load|failed to fetch|(?:API returned|Kalibrr returned|HTTP) (?:429|5\d\d)/i.test(error);
+}
+
+async function syncBoard(tab, platform, allowRetry = true) {
+  if (syncInProgress.has(platform)) return { ok: false, error: `${platform} sync is already running.` };
+  syncInProgress.add(platform);
+  let account;
+  try {
+    if (!await hasBoardAccess(platform)) throw new Error(`Grant ${platform} access in extension Settings before syncing.`);
+    const { apiUrl } = await getSettings();
+    const session = await requireSession(apiUrl);
+    account = { apiUrl, email: session.email };
+    if (platform === "JobStreet") {
+      await startJobStreetSync(tab, allowRetry, account);
+      return { ok: true, pending: true };
+    }
+    const result = platform === "LinkedIn" ? await syncLinkedInApplications(tab)
+      : platform === "Indeed" ? await syncIndeedStatuses(tab)
+      : platform === "Kalibrr" ? await syncKalibrrApplications(tab)
+      : await syncGlintsApplications();
+    if (result.message) {
+      await logActivity({ status: "synced", platform, label: result.message });
+      notify(`${platform} sync finished`, result.message);
+    } else {
+      await reportSyncResult(platform, result.summary);
+    }
+    return { ok: true, result };
+  } catch (error) {
+    const message = String(error.message || error);
+    if (allowRetry && canRetrySync(message) && await queueSyncRetry(platform, syncScope(tab, platform), message, account)) {
+      return { ok: false, retryPending: true, error: message };
+    }
+    await reportSyncError(platform, message).catch(() => {});
+    return { ok: false, error: message };
+  } finally {
+    syncInProgress.delete(platform);
+  }
+}
+
+const checkingRetries = new Set();
+async function resumePendingSync(tab) {
+  const platform = syncTarget(tab);
+  if (!platform || checkingRetries.has(platform) || syncInProgress.has(platform)) return;
+  checkingRetries.add(platform);
+  try {
+    const key = pendingBoardKey(platform);
+    const pending = (await chrome.storage.session.get(key))[key];
+    if (!pending) return;
+    const { apiUrl } = await getSettings();
+    const session = await getSession(apiUrl);
+    if (pending.expiresAt <= Date.now() || !session || pending.apiUrl !== apiUrl || pending.email !== session.email ||
+      !await hasBoardAccess(platform)) {
+      await chrome.storage.session.remove(key);
+      return;
+    }
+    if (pending.scope !== syncScope(tab, platform)) return;
+    await chrome.storage.session.remove(key);
+    await syncBoard(tab, platform, false);
+  } finally {
+    checkingRetries.delete(platform);
+  }
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  void chrome.tabs.get(tabId).then((tab) => {
+    if (tab.status === "complete") return resumePendingSync(tab);
+  }).catch(() => {});
+});
+chrome.tabs.onUpdated.addListener((_tabId, change, tab) => {
+  if (tab.active && change.status === "complete") void resumePendingSync(tab).catch(() => {});
+});
+
+async function startJobStreetSync(tab, allowRetry, account) {
   const { apiUrl } = await getSettings();
   const session = await requireSession(apiUrl);
   const appliedTabs = JOBSTREET_APPLIED_URL.test(tab.url) ? [tab] : await chrome.tabs.query({
@@ -625,7 +859,10 @@ async function startJobStreetSync(tab) {
       const pending = (await chrome.storage.session.get(key))[key];
       if (pending?.expiresAt !== expiresAt) return;
       await chrome.storage.session.remove(key);
-      await reportSyncError("JobStreet", "Applied Jobs did not load application data. Check that you are signed in to JobStreet, then press Sync again.");
+      const error = "Applied Jobs did not load application data. Check that you are signed in to JobStreet.";
+      if (!allowRetry || !await queueSyncRetry("JobStreet", null, error, account)) {
+        await reportSyncError("JobStreet", error);
+      }
     })().catch(() => {});
   }, JOBSTREET_SYNC_TIMEOUT_MS);
 }
@@ -646,6 +883,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     await chrome.storage.session.remove(key);
 
+    if (!await hasBoardAccess("JobStreet")) throw new Error("JobStreet site access was removed.");
     const { apiUrl, apiKey } = await getSettings();
     const session = await requireSession(apiUrl);
     if (pending.apiUrl !== apiUrl || pending.email !== session.email) {
@@ -675,14 +913,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const type = message?.type;
+  if (type === "APPLYTRACK_GLINTS_SUBMITTED") {
+    if (sender.frameId !== 0 || syncPlatformForUrl(sender.url) !== "Glints") return;
+    void captureConfirmedGlints(message.application, sender.url).then(sendResponse, async (error) => {
+      const text = String(error.message || error);
+      await logActivity({ status: "error", platform: "Glints", label: "Confirmed Glints capture", error: text }).catch(() => {});
+      sendResponse({ ok: false, error: text });
+    });
+    return true;
+  }
   if (type === "APPLYTRACK_KALIBRR_SUBMITTED") {
     if (sender.frameId !== 0 || syncPlatformForUrl(sender.url) !== "Kalibrr" ||
       !message.job || typeof message.job.jobTitle !== "string") return;
     (async () => {
       const label = message.job.jobTitle.slice(0, 200);
       try {
-        const { apiUrl, apiKey, autoCapture } = await getSettings();
-        if (!autoCapture) {
+        const { apiUrl, apiKey, autoCapture, autoCaptureKalibrr } = await getSettings();
+        if (!autoCapture || !autoCaptureKalibrr || !await hasBoardAccess("Kalibrr")) {
           sendResponse({ skipped: true });
           return;
         }
@@ -708,8 +955,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (linkedInTrackerStage(sender.url) !== "clicked_apply") return;
     (async () => {
       try {
-        const { apiUrl, apiKey, autoCapture } = await getSettings();
-        if (!autoCapture) {
+        const { apiUrl, apiKey, autoCapture, autoCaptureLinkedIn } = await getSettings();
+        if (!autoCapture || !autoCaptureLinkedIn || !await hasBoardAccess("LinkedIn")) {
           sendResponse({ skipped: true });
           return;
         }
@@ -734,30 +981,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let platform;
     try {
       const tab = await chrome.tabs.get(message.tabId);
-      platform = isIndeedMyJobs(tab.url) ? "Indeed" : syncPlatformForUrl(tab.url);
+      platform = syncTarget(tab);
       if (type === "APPLYTRACK_GET_SYNC_TARGET") {
-        sendResponse({ platform });
+        sendResponse({ platform, hasAccess: platform ? await hasBoardAccess(platform) : false });
         return;
       }
-      if (!platform) throw new Error("Open a Glints, JobStreet, LinkedIn, Indeed My jobs, or Kalibrr tab to sync.");
-      if (platform === "JobStreet") {
-        await startJobStreetSync(tab);
-        sendResponse({ ok: true, pending: true, platform });
-        return;
-      }
-
-      const result = platform === "LinkedIn"
-        ? await syncLinkedInApplications(tab)
-        : platform === "Indeed" ? await syncIndeedStatuses(tab)
-        : platform === "Kalibrr" ? await syncKalibrrApplications(tab)
-        : await syncGlintsApplications();
-      if (result.message) {
-        await logActivity({ status: "synced", platform, label: result.message });
-        notify(platform + " sync finished", result.message);
-      } else {
-        await reportSyncResult(platform, result.summary);
-      }
-      sendResponse({ ok: true, result, platform });
+      if (!platform) throw new Error("Open a Glints, JobStreet, LinkedIn, Indeed, or Kalibrr tab to sync.");
+      await chrome.storage.session.remove(pendingBoardKey(platform));
+      sendResponse({ ...await syncBoard(tab, platform), platform });
     } catch (err) {
       const error = String(err.message || err);
       sendResponse({ ok: false, error });
@@ -770,6 +1001,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "APPLYTRACK_REFRESH_BOARD_SCRIPTS") {
+    void refreshBoardScripts().then(
+      () => sendResponse({ ok: true }),
+      (error) => sendResponse({ ok: false, error: error.message }),
+    );
+    return true;
+  }
   if (message?.type === "APPLYTRACK_GET_SESSION") {
     (async () => {
       const { apiUrl } = await getSettings();
@@ -800,8 +1038,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (_sender.frameId !== 0 || !_sender.tab?.id || !isIndeedMyJobs(_sender.url)) return;
     (async () => {
       try {
-        const { apiUrl, apiKey, autoCapture } = await getSettings();
-        if (!autoCapture) {
+        const { apiUrl, apiKey, autoCapture, autoCaptureIndeed } = await getSettings();
+        if (!autoCapture || !autoCaptureIndeed || !await hasBoardAccess("Indeed")) {
           sendResponse({ skipped: true });
           return;
         }
@@ -828,7 +1066,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   (async () => {
     const settings = await getSettings();
-    if (!settings.autoCapture && message.reason !== "manual") {
+    const platform = boardForUrl(_sender.url) ?? message.payload?.platform;
+    const board = Object.hasOwn(JOB_BOARDS, platform) ? JOB_BOARDS[platform] : undefined;
+    const platformDisabled = board && (!settings[board.key] || !await hasBoardAccess(platform));
+    if (message.reason !== "manual" && (!settings.autoCapture || platformDisabled)) {
       sendResponse({ skipped: true });
       return;
     }
@@ -838,9 +1079,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       const app = result.application;
       const label = `${app.jobTitle} @ ${app.companyName}`;
       const clickedApply = app.status === "CLICKED_APPLY";
+      const saved = app.status === "SAVED";
 
       await logActivity({
-        status: result.duplicate ? "duplicate" : clickedApply ? "clicked_apply" : "captured",
+        status: result.duplicate ? "duplicate" : saved ? "saved" : clickedApply ? "clicked_apply" : "captured",
         label,
         platform: app.platform,
         id: app.id,
@@ -848,6 +1090,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
       if (result.duplicate) {
         notify("Already tracked", `${label} is already in ApplyTrack.`);
+      } else if (saved) {
+        notify("Job saved for later", label);
       } else if (clickedApply) {
         notify("Apply click tracked", `${label}. Update it to Applied after submitting the application.`);
       } else {

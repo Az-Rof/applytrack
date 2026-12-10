@@ -3,14 +3,19 @@
   "name": "ApplyTrack — Auto Capture",
   "version": "1.0.3",
   "description": "Automatically tracks job applications from Glints, JobStreet, LinkedIn, Kalibrr and Indeed.",
-  "permissions": ["storage", "activeTab", "scripting", "notifications", "cookies"],
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "notifications",
+    "cookies",
+    "sidePanel"
+  ],
+  "side_panel": {
+    "default_path": "capture-panel.html"
+  },
   "host_permissions": [
-    "*://*.glints.com/*",
-    "https://id.jobstreet.com/*",
-    "*://*.linkedin.com/*",
-    "*://*.kalibrr.com/*",
-    "*://*.kalibrr.id/*",
-    "*://*.indeed.com/*",
     "http://localhost:3000/*",
     "http://127.0.0.1:3000/*"
   ],
@@ -22,50 +27,17 @@
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": ["https://*.kalibrr.com/*", "https://*.kalibrr.id/*"],
-      "js": ["kalibrr-page.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": ["https://myjobs.indeed.com/*"],
-      "js": ["indeed-myjobs.js"],
-      "run_at": "document_start"
-    },
-    {
-      "matches": ["https://myjobs.indeed.com/*"],
-      "js": ["indeed-myjobs-page.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "*://*.glints.com/*",
-        "*://*.linkedin.com/*",
-        "*://*.kalibrr.com/*",
-        "*://*.kalibrr.id/*",
-        "*://*.indeed.com/*"
-      ],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": ["https://id.jobstreet.com/*"],
-      "js": ["content.js", "jobstreet.js"],
-      "run_at": "document_start"
-    },
-    {
-      "matches": ["https://id.jobstreet.com/*"],
-      "js": ["jobstreet-page.js"],
-      "run_at": "document_start",
-      "world": "MAIN"
-    }
-  ],
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "optional_host_permissions": [
+    "*://*.glints.com/*",
+    "https://id.jobstreet.com/*",
+    "*://*.linkedin.com/*",
+    "https://*.kalibrr.com/*",
+    "https://*.kalibrr.id/*",
+    "*://*.indeed.com/*"
+  ]
 }

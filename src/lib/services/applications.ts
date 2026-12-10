@@ -1,11 +1,12 @@
 import "server-only";
-import { Prisma, type ApplicationStatus } from "@prisma/client";
+import { Prisma, type Application, type ApplicationStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { CreateApplicationInput } from "@/lib/validation";
 import { linkedInJobId, linkedInJobUrl } from "@/lib/import/linkedin";
+import { isSubmitted } from "@/lib/status";
 
 /** Normalize a URL for duplicate detection (drop tracking params & hash). */
-function normalizeUrl(raw?: string | null): string | null {
+export function normalizeUrl(raw?: string | null): string | null {
   if (!raw) return null;
   const linkedInId = linkedInJobId(raw);
   if (linkedInId) return linkedInJobUrl(linkedInId);
@@ -120,10 +121,33 @@ export async function getApplication(userId: string, id: string) {
   });
 }
 
-export async function createApplication(
-  userId: string,
-  input: CreateApplicationInput & { source?: "MANUAL" | "EXTENSION" | "IMPORT" },
-) {
+type ApplicationInput = CreateApplicationInput & { source?: "MANUAL" | "EXTENSION" | "IMPORT" };
+
+async function reuseApplication(existing: Application, input: ApplicationInput) {
+  if (existing.status !== "SAVED" || input.source !== "EXTENSION" ||
+    input.status !== "APPLIED" || existing.platform !== input.platform) {
+    return { application: existing, duplicate: true as const };
+  }
+  const appliedAt = input.appliedAt ?? new Date();
+  try {
+    const application = await prisma.application.update({
+      where: { id: existing.id, status: "SAVED" },
+      data: {
+        status: "APPLIED",
+        appliedAt,
+        lastStatusChangeAt: new Date(),
+        statusHistory: { create: { oldStatus: "SAVED", newStatus: "APPLIED", note: "Application captured" } },
+      },
+    });
+    return { application, duplicate: true as const };
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2025") throw error;
+    const application = await prisma.application.findUniqueOrThrow({ where: { id: existing.id } });
+    return { application, duplicate: true as const };
+  }
+}
+
+export async function createApplication(userId: string, input: ApplicationInput) {
   const normalized = normalizeUrl(input.jobUrl);
 
   // Duplicate guard (US-002): same user + same normalized URL.
@@ -132,7 +156,7 @@ export async function createApplication(
       where: { userId, jobUrl: normalized },
     });
     if (existing) {
-      return { application: existing, duplicate: true as const };
+      return reuseApplication(existing, input);
     }
   }
 
@@ -167,7 +191,7 @@ export async function createApplication(
       const existing = await prisma.application.findUnique({
         where: { userId_jobUrl: { userId, jobUrl: normalized } },
       });
-      if (existing) return { application: existing, duplicate: true as const };
+      if (existing) return reuseApplication(existing, input);
     }
     throw err;
   }
@@ -193,25 +217,23 @@ export async function changeStatus(
   if (!existing) return null;
   if (existing.status === status) return existing;
 
-  const [updated] = await prisma.$transaction([
-    prisma.application.update({
-      where: { id },
+  const now = new Date();
+  try {
+    return await prisma.application.update({
+      where: { id, userId, status: existing.status },
       data: {
         status,
-        lastStatusChangeAt: new Date(),
+        lastStatusChangeAt: now,
+        ...(!isSubmitted(existing.status) && isSubmitted(status) ? { appliedAt: now } : {}),
+        statusHistory: {
+          create: { oldStatus: existing.status, newStatus: status, note: note || null, changedAt: now },
+        },
       },
-    }),
-    prisma.statusHistory.create({
-      data: {
-        applicationId: id,
-        oldStatus: existing.status,
-        newStatus: status,
-        note: note || null,
-      },
-    }),
-  ]);
-
-  return updated;
+    });
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2025") throw error;
+    return prisma.application.findFirst({ where: { id, userId } });
+  }
 }
 
 export async function deleteApplication(userId: string, id: string) {
@@ -237,22 +259,33 @@ export async function bulkUpdateStatus(
     if (!toUpdate.length) return { updated: 0 };
 
     const now = new Date();
-    await tx.application.updateMany({
-      where: { userId, id: { in: toUpdate.map((r) => r.id) } },
-      data: { status, lastStatusChangeAt: now },
-    });
-
-    await tx.statusHistory.createMany({
-      data: toUpdate.map((row) => ({
-        applicationId: row.id,
-        oldStatus: row.status,
-        newStatus: status,
-        note: note || "Bulk status update",
-        changedAt: now,
-      })),
-    });
-
-    return { updated: toUpdate.length };
+    const groups = new Map<ApplicationStatus, string[]>();
+    for (const row of toUpdate) {
+      const ids = groups.get(row.status) ?? [];
+      ids.push(row.id);
+      groups.set(row.status, ids);
+    }
+    let updated = 0;
+    for (const [oldStatus, ids] of groups) {
+      const changed = await tx.application.updateManyAndReturn({
+        where: { userId, id: { in: ids }, status: oldStatus },
+        data: {
+          status,
+          lastStatusChangeAt: now,
+          ...(!isSubmitted(oldStatus) && isSubmitted(status) ? { appliedAt: now } : {}),
+        },
+        select: { id: true },
+      });
+      if (!changed.length) continue;
+      await tx.statusHistory.createMany({
+        data: changed.map(({ id }) => ({
+          applicationId: id, oldStatus, newStatus: status,
+          note: note || "Bulk status update", changedAt: now,
+        })),
+      });
+      updated += changed.length;
+    }
+    return { updated };
   });
 }
 

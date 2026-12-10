@@ -4,6 +4,7 @@
  */
 
 export type ApplicationStatus =
+  | "SAVED"
   | "CLICKED_APPLY"
   | "APPLIED"
   | "HR_SCREENING"
@@ -38,6 +39,7 @@ const TERMINAL_STATUSES: ApplicationStatus[] = [
 ];
 
 export const STATUS_LABEL: Record<ApplicationStatus, string> = {
+  SAVED: "Saved",
   CLICKED_APPLY: "Clicked Apply",
   APPLIED: "Applied",
   HR_SCREENING: "HR Screening",
@@ -53,6 +55,7 @@ export const STATUS_LABEL: Record<ApplicationStatus, string> = {
 
 /** Tailwind classes for status badges (Light & Dark). */
 export const STATUS_STYLE: Record<ApplicationStatus, string> = {
+  SAVED: "bg-violet-50 text-violet-700 ring-violet-200/80 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-600",
   CLICKED_APPLY:
     "bg-amber-50 text-amber-700 ring-amber-200/80 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30",
   APPLIED:
@@ -78,6 +81,7 @@ export const STATUS_STYLE: Record<ApplicationStatus, string> = {
 
 /** Chart hex colors mirroring STATUS_STYLE — stable per status, position-independent. */
 const STATUS_CHART_COLORS: Record<ApplicationStatus, string> = {
+  SAVED: "#a78bfa",
   CLICKED_APPLY: "#f59e0b",
   APPLIED: "#94a3b8", // slate
   HR_SCREENING: "#38bdf8", // sky
@@ -144,6 +148,10 @@ export const OFFER_STAGE_STATUSES: ApplicationStatus[] = ["OFFER", "ACCEPTED"];
 
 export function isTerminal(status: ApplicationStatus): boolean {
   return TERMINAL_STATUSES.includes(status);
+}
+
+export function isSubmitted(status: ApplicationStatus): boolean {
+  return status !== "SAVED" && status !== "CLICKED_APPLY";
 }
 
 export function progressPercent(status: ApplicationStatus): number {

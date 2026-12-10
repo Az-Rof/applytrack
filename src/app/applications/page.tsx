@@ -78,9 +78,10 @@ export default async function ApplicationsPage({
         title="Applications"
         description={`${total} application${total === 1 ? "" : "s"} tracked`}
         actions={
-          <Link href="/applications/new" className="btn-primary">
-            Add Application
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/applications/portability" className="btn-secondary">Import &amp; export</Link>
+            <Link href="/applications/new" className="btn-primary">Add Application</Link>
+          </div>
         }
       />
 

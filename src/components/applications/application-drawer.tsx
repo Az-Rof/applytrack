@@ -208,7 +208,7 @@ export function ApplicationDrawer({
                   {detail.location ? ` · ${detail.location}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
-                  Applied {formatDateTime(detail.appliedAt)}
+                  {detail.status === "SAVED" ? "Saved for later" : `Applied ${formatDateTime(detail.appliedAt)}`}
                 </p>
               </div>
 

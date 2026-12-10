@@ -56,9 +56,9 @@ const PLATFORM_GUIDES: PlatformGuide[] = [
   {
     name: "Indeed",
     badge: "Real-Time Status + Smart Apply",
-    capabilities: ["Smart Apply auto-capture", "Live My Jobs status mirror", "Explicit reset support"],
+    capabilities: ["Smart Apply auto-capture", "Sync from an Indeed tab", "Live My Jobs status mirror"],
     summary:
-      "Captures Indeed Smart Apply submissions and mirrors status updates made in My jobs → Update status.",
+      "Captures Smart Apply submissions, reads Applied from a signed-in Indeed tab, and mirrors status updates made in My jobs.",
     steps: [
       "Keep Auto-Capture enabled in the extension for Smart Apply & live status mirroring.",
       "To recover missed changes, open myjobs.indeed.com/applied and click Sync Indeed.",
@@ -110,8 +110,9 @@ export default async function SyncPage() {
                 <code className="rounded bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-black/30 dark:text-indigo-300">
                   chrome://extensions
                 </code>
-                , sign in with your ApplyTrack email &amp; password, and click{" "}
-                <strong>Sync</strong> on any supported job board tab.
+                , sign in with your ApplyTrack email &amp; password, and grant
+                access for your job boards in extension settings. Refresh the
+                board tab, then click <strong>Sync</strong>.
               </p>
             </div>
           </div>

@@ -82,7 +82,7 @@ export async function POST(request: Request) {
 
     const { id, jobTitle, companyName, status: previous } = match;
     const status: ApplicationStatus = input.status;
-    if (previous === status || (status === "APPLIED" && (!input.explicitReset ||
+    if (previous === status || (previous !== "SAVED" && status === "APPLIED" && (!input.explicitReset ||
       (input.confirmedAt !== undefined && input.confirmedAt < match.lastStatusChangeAt.getTime())))) {
       return ok({ id, jobTitle, companyName, updated: false });
     }
@@ -93,7 +93,11 @@ export async function POST(request: Request) {
     const updated = await prisma.$transaction(async (tx) => {
       const result = await tx.application.updateMany({
         where: { ...where, id, status: previous },
-        data: { status, lastStatusChangeAt: changedAt },
+        data: {
+          status,
+          lastStatusChangeAt: changedAt,
+          ...(previous === "SAVED" ? { appliedAt: input.appliedAt ? new Date(input.appliedAt) : changedAt } : {}),
+        },
       });
       if (!result.count) return false;
       await tx.statusHistory.create({

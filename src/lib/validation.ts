@@ -47,10 +47,13 @@ export const captureSchema = z.object({
   location: z.string().trim().max(200).optional(),
   employmentType: z.string().trim().max(100).optional(),
   salary: z.string().trim().max(100).optional(),
-  jobUrl: z.string().trim().max(2000).optional(),
+  jobUrl: z.url({ protocol: /^https?$/ }).max(2000).optional().or(z.literal("")),
   pageText: z.string().max(8000).optional(),
   appliedAt: z.coerce.date().optional(),
   clickedApply: z.boolean().optional(),
+  glintsApplicationId: z.uuid().optional(),
+  status: z.enum(["SAVED", "APPLIED"]).optional(),
+  notes: z.string().trim().max(5000).optional(),
 });
 
 export type CreateApplicationInput = z.infer<typeof createApplicationSchema>;

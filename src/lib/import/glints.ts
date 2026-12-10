@@ -100,6 +100,21 @@ export function glintsJobUrl(jobId: string): string {
   return `https://glints.com/id/jobs/${jobId}`;
 }
 
+/** Extract a posting UUID from supported Glints job detail URL variants. */
+export function glintsJobId(rawUrl?: string | null): string | undefined {
+  if (!rawUrl) return;
+  try {
+    const url = new URL(rawUrl);
+    if (!/(^|\.)glints\.com$/i.test(url.hostname)) return;
+    const match = url.pathname.match(
+      /^\/(?:[a-z]{2}\/)?(?:opportunities\/)?jobs\/(?:[^/]+\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i,
+    );
+    return match?.[1]?.toLowerCase();
+  } catch {
+    return;
+  }
+}
+
 /* --------------------------------------------------------------- raw types */
 
 type RawSalary = {

@@ -21,6 +21,7 @@ const authLogoutBtn = document.getElementById("authLogout");
 const authEmailText = document.getElementById("authEmailText");
 const authAvatar = document.getElementById("authAvatar");
 let jobStreetSyncPending = false;
+let captureWindowId;
 
 function setStatus(message, kind = "") {
   statusEl.textContent = message;
@@ -82,7 +83,9 @@ function detectSupportedBoard(url) {
 function renderTabBanner(tabUrl, syncPlatform) {
   if (syncPlatform) {
     tabDot.className = "tab-dot ready";
-    tabName.textContent = syncPlatform === "Indeed" ? "Indeed My jobs" : syncPlatform;
+    tabName.textContent = syncPlatform === "Indeed" && /^https:\/\/myjobs\.indeed\.com\//i.test(tabUrl ?? "")
+      ? "Indeed My jobs"
+      : syncPlatform;
     tabPill.textContent = "Ready to sync";
     tabPill.className = "tab-pill ready";
     return;
@@ -111,10 +114,12 @@ async function renderAuth() {
     authEmailText.textContent = email;
     authAvatar.textContent = email.slice(0, 2).toUpperCase();
   }
-  captureBtn.disabled = !loggedIn;
+  captureBtn.disabled = true;
   syncBtn.disabled = true;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  captureWindowId = tab?.windowId;
+  captureBtn.disabled = !loggedIn || captureWindowId === undefined;
   const target =
     tab?.id &&
     (await chrome.runtime
@@ -130,9 +135,11 @@ async function renderAuth() {
   }
 
   syncBtn.textContent = platform ? "Sync " + platform : "Sync applications";
-  syncBtn.disabled = !platform || jobStreetSyncPending;
+  syncBtn.disabled = !platform || !target?.hasAccess || jobStreetSyncPending;
   if (!platform) {
-    setStatus("Open a Glints, JobStreet, LinkedIn, Indeed My jobs, or Kalibrr tab to sync.");
+    setStatus("Open a Glints, JobStreet, LinkedIn, Indeed, or Kalibrr tab to sync.");
+  } else if (!target?.hasAccess) {
+    setStatus(`Grant ${platform} access in Settings, then refresh the job board tab.`);
   } else {
     setStatus("");
   }
@@ -205,6 +212,10 @@ function badgeForActivity(status) {
       return { text: "Duplicate", cls: "dup" };
     case "clicked_apply":
       return { text: "Clicked Apply", cls: "dup" };
+    case "saved":
+      return { text: "Saved", cls: "ok" };
+    case "pending":
+      return { text: "Pending", cls: "dup" };
     case "synced":
       return { text: "Synced", cls: "ok" };
     default:
@@ -269,61 +280,13 @@ function formatSummary(summary = {}) {
   return parts.join(" · ");
 }
 
-function confirmJobStreetCapture() {
-  const dialog = document.getElementById("confirmJobStreet");
-  dialog.returnValue = "cancel";
-  return new Promise((resolve) => {
-    dialog.addEventListener("close", () => resolve(dialog.returnValue === "applied"), {
-      once: true,
-    });
-    dialog.showModal();
-  });
-}
-
 captureBtn.addEventListener("click", async () => {
-  captureBtn.disabled = true;
-  setStatus("Capturing…");
+  if (captureWindowId === undefined) return;
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) throw new Error("No active tab");
-
-    const response = await chrome.tabs.sendMessage(tab.id, {
-      type: "APPLYTRACK_SCRAPE",
-    });
-    if (!response?.payload) throw new Error("Could not read this page");
-    if (response.payload.platform === "JobStreet") {
-      if (!(await confirmJobStreetCapture())) {
-        setStatus("");
-        return;
-      }
-      response.payload.appliedAt = new Date().toISOString();
-    }
-
-    const result = await chrome.runtime.sendMessage({
-      type: "APPLYTRACK_CAPTURE",
-      payload: response.payload,
-      reason: "manual",
-    });
-
-    if (result?.ok) {
-      setStatus(
-        result.result.duplicate
-          ? "Already tracked ✓"
-          : `Captured: ${result.result.application.jobTitle}`,
-        "ok",
-      );
-    } else {
-      throw new Error(result?.error || "Capture failed");
-    }
-    await renderActivity();
-  } catch (err) {
-    const raw = String(err.message || err);
-    const msg = /could not extract required fields/i.test(raw)
-      ? "Capture failed — open the job's detail page first (title & company visible), then press Capture"
-      : raw;
-    setStatus(msg, "err");
-  } finally {
-    captureBtn.disabled = false;
+    await chrome.sidePanel.open({ windowId: captureWindowId });
+    window.close();
+  } catch (error) {
+    setStatus(error.message || "Could not open the capture panel.", "err");
   }
 });
 
@@ -338,6 +301,11 @@ syncBtn.addEventListener("click", async () => {
       type: "APPLYTRACK_SYNC_PLATFORM",
       tabId: tab.id,
     });
+    if (res?.retryPending) {
+      setStatus(`${res.error} Return to the job board to retry.`);
+      await renderActivity();
+      return;
+    }
     if (!res?.ok) throw new Error(res?.error || "Sync failed");
     if (res.pending) {
       if (jobStreetSyncPending) setStatus("Loading JobStreet Applied Jobs…");
@@ -385,8 +353,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   void renderActivity();
   const latest = changes.activity.newValue?.[0];
   if (!jobStreetSyncPending || latest?.platform !== "JobStreet") return;
-  if (latest.status !== "synced" && latest.label !== "JobStreet sync") return;
+  if (latest.status !== "synced" && latest.status !== "pending" && latest.label !== "JobStreet sync") return;
   jobStreetSyncPending = false;
   syncBtn.disabled = authLoggedIn.hidden;
-  setStatus(latest.error ?? latest.label, latest.error ? "err" : "ok");
+  setStatus(latest.status === "pending" ? `${latest.error} Return to the job board to retry.` : latest.error ?? latest.label,
+    latest.status === "pending" ? "" : latest.error ? "err" : "ok");
 });

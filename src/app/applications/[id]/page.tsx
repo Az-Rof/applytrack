@@ -14,6 +14,7 @@ import {
   progressPercent,
   STATUS_LABEL,
   isTerminal,
+  isSubmitted,
   type ApplicationStatus,
 } from "@/lib/status";
 
@@ -61,7 +62,7 @@ export default async function ApplicationDetailPage({
               {app.location ? ` · ${app.location}` : ""}
             </p>
             <p className="mt-1 text-xs text-slate-400 dark:text-zinc-500">
-              Applied {formatDateTime(app.appliedAt)}
+              {app.status === "SAVED" ? "Saved for later" : `Applied ${formatDateTime(app.appliedAt)}`}
             </p>
           </div>
 
@@ -94,7 +95,7 @@ export default async function ApplicationDetailPage({
               style={{ width: `${percent}%` }}
             />
           </div>
-          {!isTerminal(app.status as ApplicationStatus) && stale >= 14 && (
+          {isSubmitted(app.status) && !isTerminal(app.status) && stale >= 14 && (
             <p className="mt-3 rounded-xl border border-amber-200/70 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300">
               No status update for {stale} days — consider following up with the
               recruiter.
